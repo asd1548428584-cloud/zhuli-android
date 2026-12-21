@@ -1,0 +1,62 @@
+#!/bin/sh
+# zhuli A0 pre-commit guard: whitespace, forbidden artifacts, obvious secrets.
+# Enable once per clone: git config core.hooksPath .githooks
+set -eu
+
+fail=0
+git diff --cached --check || fail=1
+
+staged=$(git diff --cached --name-only --diff-filter=ACMR)
+for f in $staged; do
+  case "$f" in
+    *.db|*.db-wal|*.db-shm|*.sqlite|*.sqlite3|*.jks|*.keystore|*.p12|*.pem|*.key|*.apk|*.aab|*.log|*.hprof|*.zip|local.properties|keystore.properties|keystore.pass|*.env|.env)
+      echo "pre-commit: forbidden artifact path: $f" >&2
+      fail=1
+      ;;
+    screenshots/*|captures/*|adb-dumps/*|user-data/*|secrets/*|docs/evidence/screenshots/*)
+      echo "pre-commit: forbidden evidence path: $f" >&2
+      fail=1
+      ;;
+    *.png|*.jpg|*.jpeg|*.webp)
+      case "$f" in
+        app/src/main/res/mipmap-*/*.webp) ;;
+        *)
+          echo "pre-commit: image outside launcher resources must not be committed: $f" >&2
+          fail=1
+          ;;
+      esac
+      ;;
+  esac
+done
+
+# Scan only added lines of the staged diff. Regexes describe real secret shapes,
+# not the source of the scanner itself.
+tmp=$(mktemp)
+trap 'rm -f "$tmp"' EXIT
+git diff --cached --unified=0 --no-color -- . ':(exclude).githooks/pre-commit' \
+  | grep '^+' | grep -v '^+++' > "$tmp" || true
+
+secret_hits=0
+for pattern in \
+  '-----BEGIN (RSA |EC |OPENSSH |DSA |ENCRYPTED )?PRIVATE KEY-----' \
+  'sk-(proj-|ant-|live-|test-)?[A-Za-z0-9_-]{20,}' \
+  'sk_(live|test)_[A-Za-z0-9]{16,}' \
+  'gh[pousr]_[A-Za-z0-9]{30,}' \
+  'github_pat_[A-Za-z0-9_]{40,}' \
+  'AIza[0-9A-Za-z_-]{30,}' \
+  '(AKIA|ASIA)[0-9A-Z]{16}' \
+  'eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}'; do
+  if grep -Eq -- "$pattern" "$tmp"; then
+    echo "pre-commit: staged diff contains a real-secret-shaped value; remove it before committing" >&2
+    secret_hits=$((secret_hits + 1))
+  fi
+done
+if [ "$secret_hits" -gt 0 ]; then
+  fail=1
+fi
+
+if [ "$fail" -ne 0 ]; then
+  echo "pre-commit: blocked. No commit was made." >&2
+  exit 1
+fi
+exit 0
