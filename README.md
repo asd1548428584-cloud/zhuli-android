@@ -3,6 +3,9 @@
 按《zhuli 产品技术开发总规格 V1.4（需求校准 + 模块化能力 + 自动经验学习版）》建立的**新独立原生 Android 工程**。
 不是旧 LastChat/RikkaHub 壳的延续，也还不是可发布产品；当前处于 **A0：独立工程、构建基线、加密数据库与基础契约**。
 
+GitHub：<https://github.com/asd1548428584-cloud/zhuli-android>（Public，`main`）。
+CI 工作流 `ci` 已在 GitHub 上通过（unit tests / lint / Debug build / 16 KB 静态门禁）。
+
 | 项 | 当前值 |
 |---|---|
 | applicationId / namespace | `com.zhuli.assistant`（ADR-001 暂定） |
@@ -82,7 +85,7 @@ CI 需要可访问 `mirrors.cloud.tencent.com`、Google Maven 与 Maven Central�
 - Capability 的工具执行器、Policy/Approval、迁移注册等只有最小声明/注册契约，不是完整 Agent；
 - A0 的备份测试是**关闭数据库后的加密文件复制** PoC，不是用户可见备份；跨设备加密导出与用户口令 KDF 在 A11 前定稿；
 - 未连接/验证努比亚 Z70 Ultra / 星云 OS；目标 ROM 专项按规格留到 Release Candidate；
-- 未创建远端 Git 仓库（待用户提供仓库/授权）；当前本地分支 `main` 有初始提交。
+- CI 只跑在 `ubuntu-latest`（JVM 单测、lint、Debug 构建、16 KB 静态门禁）；三台模拟器的 instrumented 测试是本地执行的，CI 未包含模拟器任务。
 
 ## 相关文档
 
