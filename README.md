@@ -62,7 +62,8 @@ GitHub：<https://github.com/asd1548428584-cloud/zhuli-android>（Public，`main
 | Debug APK | `1.0.0` (versionCode 3)，44,850,014 字节，SHA-256 `EDEDB0D4D86016A928DAA0A99FE95E6ABF6AD0BADCA077518DD124026505FA73` |
 
 完整命令、原始数字、首次失败与修复、AVD/API/page-size、以及未验证边界见
-`docs/evidence/1.0-验证记录.md`。CI 工作流已加入新模块 JVM 测试与 androidTest 编译；推送后以 GitHub Actions 实际结果为准。
+`docs/evidence/1.0-验证记录.md`。CI 工作流已加入新模块 JVM 测试（含 platform:capture）与 androidTest 编译；
+GitHub Actions run `50829200115`（commit `be0391e`）已 **success**。
 
 ## 模块结构
 
