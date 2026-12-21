@@ -31,14 +31,28 @@ import com.zhuli.assistant.ui.AppUiState
 import com.zhuli.assistant.ui.AppViewModel
 import com.zhuli.assistant.ui.ProbeState
 import com.zhuli.assistant.ui.UsageUi
+import com.zhuli.assistant.ui.AgentUiState
 import com.zhuli.assistant.ui.components.InfoCard
 import com.zhuli.assistant.ui.components.InfoCardText
+import com.zhuli.assistant.ui.screens.AgentWorkbenchSection
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 @Composable
-fun WorkbenchScreen(state: AppUiState, onWriteProbe: () -> Unit) {
+fun WorkbenchScreen(
+    state: AppUiState,
+    onWriteProbe: () -> Unit,
+    agentState: AgentUiState = AgentUiState(),
+    onGoalChange: (String) -> Unit = {},
+    onPlan: () -> Unit = {},
+    onExecute: (String) -> Unit = {},
+    onApprove: (String) -> Unit = {},
+    onDeny: (String) -> Unit = {},
+    onCancel: (String) -> Unit = {},
+    onRefresh: () -> Unit = {},
+    onClearMessage: () -> Unit = {},
+) {
     LazyColumn(
         modifier = Modifier.fillMaxSize().testTag("screen_workbench"),
         contentPadding = PaddingValues(16.dp),
@@ -91,8 +105,22 @@ fun WorkbenchScreen(state: AppUiState, onWriteProbe: () -> Unit) {
                         )
                     }
                 }
+                item {
+                    AgentWorkbenchSection(
+                        state = agentState,
+                        onGoalChange = onGoalChange,
+                        onPlan = onPlan,
+                        onExecute = onExecute,
+                        onApprove = onApprove,
+                        onDeny = onDeny,
+                        onCancel = onCancel,
+                        onRefresh = onRefresh,
+                        onClearMessage = onClearMessage,
+                    )
+                }
                 item { ProbeCard(state, onWriteProbe) }
                 item { UsageCard(state.usage) }
+                item { AuditAndSourcesCard(state) }
                 item {
                     InfoCardText(
                         title = "运行构建",

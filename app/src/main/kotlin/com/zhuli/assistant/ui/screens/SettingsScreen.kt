@@ -42,6 +42,8 @@ fun SettingsScreen(
     onSettingReset: (String) -> Unit,
     onSaveProvider: (ProviderForm) -> Unit,
     onTestProvider: () -> Unit,
+    onUpdateSource: (String, Boolean?, Boolean?, Int?) -> Unit,
+    onSetNotificationAllowed: (String, String?, Boolean) -> Unit,
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize().testTag("screen_settings"),
@@ -71,6 +73,15 @@ fun SettingsScreen(
                 }
                 item {
                     BudgetSettingsCard(state, onSettingChanged)
+                }
+                item {
+                    SourceSettingsCard(state, onUpdateSource, onSetNotificationAllowed)
+                }
+                item {
+                    LearningSection()
+                }
+                item {
+                    BackupSection()
                 }
                 items(
                     state.settings.filter { it.definition.ownerModuleId != AiCapabilityProvider.MODULE_ID },

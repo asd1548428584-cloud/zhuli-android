@@ -1,0 +1,62 @@
+package com.zhuli.assistant.background
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import androidx.work.CoroutineWorker
+import androidx.work.WorkerParameters
+import com.zhuli.assistant.ZhuliApplication
+import com.zhuli.assistant.di.AppContainer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/**
+ * WorkManager 入口 worker（A6 / §10.2 / §10.3）。
+ *
+ * 只做三件事：拿容器 → bootstrap（阻塞 IO）→ 调用 [BackgroundRuntime.processDueJobs]。
+ * 容器未就绪（异常进程/测试）时安全返回 success，不 crash；bootstrap 被阻断
+ * （密钥/数据库/加密不可用）时也不无限重试——返回 success，等下一个周期或用户操作再试。
+ *
+ * 不在 Worker 里跑长循环：分块预算由 [BackgroundRuntime] 控制，
+ * WorkManager 的实际执行时间可能远短于 1–2 小时，工作台要如实展示（§10.6）。
+ */
+class ZhuliBackgroundWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        val container = (applicationContext as? ZhuliApplication)?.container ?: return Result.success()
+        val outcome = withContext(Dispatchers.IO) { container.bootstrap() }
+        return when (outcome) {
+            is AppContainer.BootOutcome.Ready -> {
+                BackgroundRuntime.processDueJobs(
+                    handle = outcome.handle,
+                    workerId = "wm-${runAttemptCount}",
+                    eligibility = DefaultEligibilityProbe.probe(applicationContext),
+                )
+                Result.success()
+            }
+            is AppContainer.BootOutcome.Blocked -> {
+                // 启动被阻断时拿不到诊断仓储（数据库可能不可用），不写诊断、不重试。
+                Result.success()
+            }
+        }
+    }
+}
+
+/**
+ * 资格探测（Android 侧）：只探测网络事实；用户暂停/预算暂停/权限撤销
+ * 需要从设置层接入（lead 接线 background.* 设置后替换这里的 false 默认值）。
+ */
+internal object DefaultEligibilityProbe {
+    fun probe(context: Context): BackgroundEligibility {
+        val networkAvailable = runCatching {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            val active = cm?.getActiveNetwork() ?: return@runCatching false
+            cm.getNetworkCapabilities(active)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+        }.getOrDefault(false)
+        return BackgroundEligibility(
+            networkAvailable = networkAvailable,
+            budgetPaused = false,
+            permissionRevoked = false,
+            userPaused = false,
+        )
+    }
+}

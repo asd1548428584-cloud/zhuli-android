@@ -4,7 +4,8 @@ package com.zhuli.assistant.core.privacy
  * 秘密值扫描/遮盖的 A0 基线。
  *
  * 只返回位置与类别，不保存命中原文；调用方得到的是已遮盖的文本。完整出网隐私管线
- * （EgressGateway：完整请求体扫描、白名单结构、fail-closed）在 A2 实现。
+ * （EgressGateway：完整请求体扫描、白名单结构、fail-closed）在 A2 实现；A2 的硬红线
+ * 检查复用本扫描器的全部模式（含 OAuth token / Cookie / 明文凭据字段等扩展）。
  */
 object SecretScanner {
     enum class SecretKind {
@@ -18,6 +19,9 @@ object SecretScanner {
         BANK_CARD,
         NATIONAL_ID,
         VERIFICATION_CODE,
+        OAUTH_TOKEN,
+        COOKIE,
+        CREDENTIAL_FIELD,
     }
 
     data class Span(val kind: SecretKind, val start: Int, val end: Int) {
@@ -41,6 +45,15 @@ object SecretScanner {
         SecretKind.AUTHORIZATION_HEADER to Regex("(?i)\\b(?:Bearer|Basic)\\s+[A-Za-z0-9._~+/=-]{16,}"),
         SecretKind.NATIONAL_ID to Regex(
             "(?<![0-9])[1-9][0-9]{5}(?:19|20)[0-9]{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12][0-9]|3[01])[0-9]{3}[0-9Xx](?![0-9])",
+        ),
+        SecretKind.OAUTH_TOKEN to Regex(
+            "(?i)\\b(?:access|refresh|id|client)[_-]?token\\s*[\"']?\\s*[:=]\\s*[\"']?[A-Za-z0-9._~+/=-]{16,}",
+        ),
+        SecretKind.COOKIE to Regex(
+            "(?i)\\b(?:cookie|session[-_]?(?:id|token)|jsessionid|phpsessid)\\s*[\"']?\\s*[:=]\\s*[\"']?[A-Za-z0-9._~+/=-]{8,}",
+        ),
+        SecretKind.CREDENTIAL_FIELD to Regex(
+            "(?i)\\b(?:api[-_]?key|secret|password|passwd|pwd|private[-_]?key|token)\\s*[\"']?\\s*[:=]\\s*[\"']?[A-Za-z0-9._~+/=-]{8,}",
         ),
     )
 

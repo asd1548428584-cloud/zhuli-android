@@ -38,6 +38,10 @@ dependencies {
     api(project(":core:model"))
     api(project(":core:privacy"))
     api(project(":core:ai"))
+    // A4/A5/A6–A11：core:data 桥接纯领域模型（core:memory 依赖 core:privacy/core:model，
+    // core:agent 依赖 core:model，无环）。
+    api(project(":core:memory"))
+    api(project(":core:agent"))
 
     implementation(libs.androidx.core.ktx)
     // :app 需要引用 ZhuliDatabase 的 RoomDatabase 超类型（openHelper/close）。

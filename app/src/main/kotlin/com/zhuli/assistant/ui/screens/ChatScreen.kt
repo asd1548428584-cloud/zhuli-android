@@ -244,6 +244,7 @@ fun friendlyError(code: String?): String = when (code) {
     "TIMEOUT" -> "请求超时，请检查网络后重试"
     "NETWORK" -> "网络不可用或连接中断，恢复后可重新发送"
     "INVALID_RESPONSE" -> "提供方响应格式异常（JSON/SSE 不合法）"
+    "PRIVACY_BLOCKED" -> "本地隐私门已阻断该请求：请移除密码、验证码、API Key 等硬红线内容后再试"
     "PROVIDER_NOT_CONFIGURED" -> "尚未配置 AI Provider，请到「设置」填写"
     "API_KEY_MISSING" -> "尚未保存 API Key，请到「设置」填写"
     "DAILY_LIMIT_REACHED" -> "已达每日 API 预算上限，本地已暂停新的请求"

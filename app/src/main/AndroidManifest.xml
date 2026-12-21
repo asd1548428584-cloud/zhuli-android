@@ -1,7 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- A0 不声明任何 Android 权限：没有网络、通知监听、位置、短信或存储访问。 -->
+    <!-- 网络只用于用户配置的云端 API；所有出网必须经 EgressGateway。其余数据源权限由 platform:capture 的库清单按数据源声明，运行时逐项申请。 -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- 日历写入由 A8 审批工具（create/delete calendar event）使用；运行时先检查授权。 -->
+    <uses-permission android:name="android.permission.WRITE_CALENDAR" />
     <application
         android:name=".ZhuliApplication"
         android:allowBackup="false"

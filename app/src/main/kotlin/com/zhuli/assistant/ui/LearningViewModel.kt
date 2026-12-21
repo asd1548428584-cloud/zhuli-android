@@ -1,0 +1,470 @@
+package com.zhuli.assistant.ui
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.zhuli.assistant.core.agent.SkillLifecycle
+import com.zhuli.assistant.core.agent.SkillTransition
+import com.zhuli.assistant.core.agent.SkillState
+import com.zhuli.assistant.core.data.repository.EvolutionProposalRecord
+import com.zhuli.assistant.core.data.repository.EvolutionProposalRepository
+import com.zhuli.assistant.core.data.repository.ExperienceKind
+import com.zhuli.assistant.core.data.repository.ExperienceStatus
+import com.zhuli.assistant.core.data.repository.LearnedExperienceRecord
+import com.zhuli.assistant.core.data.repository.LearnedExperienceRepository
+import com.zhuli.assistant.core.data.repository.ProposalStatus
+import com.zhuli.assistant.core.data.repository.SkillRecord
+import com.zhuli.assistant.core.data.repository.SkillRepository
+import com.zhuli.assistant.core.data.repository.SkillRevisionRecord
+import com.zhuli.assistant.core.data.repository.SkillStateValue
+import com.zhuli.assistant.di.AppContainer
+import com.zhuli.assistant.learning.BriefService
+import com.zhuli.assistant.learning.LearningInputValidator
+import com.zhuli.assistant.learning.SkillImportParser
+import com.zhuli.assistant.learning.SkillRollbackPolicy
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.UUID
+
+/** 经验/常用指令卡片投影。 */
+data class ExperienceUi(
+    val id: String,
+    val kind: String,
+    val title: String,
+    val content: String,
+    val status: String,
+    val useCount: Int,
+    val successCount: Int,
+    val failureCount: Int,
+    val confidence: Double,
+    val pinned: Boolean,
+    val updatedAt: Long,
+)
+
+/** 技能卡片投影。 */
+data class SkillUi(
+    val id: String,
+    val name: String,
+    val description: String,
+    val currentVersion: String,
+    val state: String,
+    val enabled: Boolean,
+    val riskLevel: String,
+    val source: String?,
+    val revisionCount: Int,
+    val latestVersion: String?,
+)
+
+/** 进化提案卡片投影。 */
+data class ProposalUi(
+    val id: String,
+    val title: String,
+    val goal: String?,
+    val problem: String?,
+    val scope: String?,
+    val status: String,
+    val createdAt: Long,
+)
+
+data class LearningUiState(
+    val loading: Boolean = true,
+    val unavailableReason: String? = null,
+    val briefText: String? = null,
+    val briefBusy: Boolean = false,
+    val experiences: List<ExperienceUi> = emptyList(),
+    val skills: List<SkillUi> = emptyList(),
+    val proposals: List<ProposalUi> = emptyList(),
+    val busy: Boolean = false,
+    val message: String? = null,
+    val messageIsError: Boolean = false,
+)
+
+/**
+ * A9/A10 学习接入层 ViewModel：简报、经验/常用指令、技能草稿/版本/回滚、进化提案。
+ * 全部写操作本地完成；不调用模型、不自动批准高风险技能。
+ */
+class LearningViewModel(private val container: AppContainer) : ViewModel() {
+    private val _uiState = MutableStateFlow(LearningUiState())
+    val uiState: StateFlow<LearningUiState> = _uiState.asStateFlow()
+
+    private var handle: AppContainer.Bootstrapped? = null
+    private var skillRepository: SkillRepository? = null
+    private var experienceRepository: LearnedExperienceRepository? = null
+    private var proposalRepository: EvolutionProposalRepository? = null
+    private val briefService = BriefService()
+
+    init {
+        viewModelScope.launch {
+            when (val outcome = withContext(Dispatchers.IO) { container.bootstrap() }) {
+                is AppContainer.BootOutcome.Blocked -> _uiState.update {
+                    it.copy(loading = false, unavailableReason = outcome.code)
+                }
+                is AppContainer.BootOutcome.Ready -> {
+                    val ready = outcome.handle
+                    handle = ready
+                    skillRepository = SkillRepository(
+                        skillDao = ready.database.skillDao(),
+                        skillRevisionDao = ready.database.skillRevisionDao(),
+                        workflowDao = ready.database.workflowDao(),
+                        workflowRevisionDao = ready.database.workflowRevisionDao(),
+                    )
+                    experienceRepository = LearnedExperienceRepository(ready.database.learnedExperienceDao())
+                    proposalRepository = EvolutionProposalRepository(ready.database.evolutionProposalDao())
+                    refreshAll(ready)
+                    _uiState.update { it.copy(loading = false) }
+                }
+            }
+        }
+        viewModelScope.launch {
+            container.revision.collect {
+                val ready = handle ?: return@collect
+                if (_uiState.value.busy) return@collect
+                refreshAll(ready)
+            }
+        }
+    }
+
+    // ---- 简报 ----
+
+    fun generateBrief() {
+        val ready = handle ?: return
+        if (_uiState.value.briefBusy || _uiState.value.busy) return
+        _uiState.update { it.copy(briefBusy = true, message = null) }
+        viewModelScope.launch {
+            val text = withContext(Dispatchers.IO) { briefService.generateDaily(ready) }
+            _uiState.update { it.copy(briefBusy = false, briefText = text, message = "今日简报已生成") }
+        }
+    }
+
+    // ---- 经验 / 常用指令 ----
+
+    fun addExperience(title: String, content: String, kind: String) {
+        val ready = handle ?: return
+        val repo = experienceRepository ?: return
+        if (_uiState.value.busy) return
+        val error = LearningInputValidator.validate(title, content, kind)
+        if (error != null) {
+            _uiState.update { it.copy(message = "新增失败：$error", messageIsError = true) }
+            return
+        }
+        _uiState.update { it.copy(busy = true, message = null) }
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val record = LearnedExperienceRecord(
+                id = UUID.randomUUID().toString(),
+                kind = kind,
+                title = title.trim(),
+                content = content.trim(),
+                aliasesJson = null,
+                scope = "GLOBAL",
+                confidence = 1.0,
+                status = ExperienceStatus.ACTIVE,
+                sourceEvidenceJson = null,
+                useCount = 0,
+                successCount = 0,
+                failureCount = 0,
+                lastUsedAt = null,
+                pinned = false,
+                createdAt = now,
+                updatedAt = now,
+                version = 1,
+                previousVersionId = null,
+            )
+            withContext(Dispatchers.IO) { repo.save(record) }
+            container.notifyDataChanged()
+            _uiState.update { it.copy(busy = false, message = "已新增${if (kind == ExperienceKind.INSTRUCTION) "常用指令" else "经验"}") }
+            refreshAll(ready)
+        }
+    }
+
+    fun disableExperience(id: String) {
+        val ready = handle ?: return
+        val repo = experienceRepository ?: return
+        if (_uiState.value.busy) return
+        _uiState.update { it.copy(busy = true, message = null) }
+        viewModelScope.launch {
+            val current = withContext(Dispatchers.IO) { repo.get(id) }
+            if (current == null) {
+                _uiState.update { it.copy(busy = false, message = "经验不存在", messageIsError = true) }
+                return@launch
+            }
+            withContext(Dispatchers.IO) {
+                repo.save(current.copy(status = ExperienceStatus.DISABLED, updatedAt = System.currentTimeMillis()))
+            }
+            container.notifyDataChanged()
+            _uiState.update { it.copy(busy = false, message = "已停用") }
+            refreshAll(ready)
+        }
+    }
+
+    // ---- 技能 ----
+
+    fun importSkill(json: String) {
+        val ready = handle ?: return
+        val repo = skillRepository ?: return
+        if (_uiState.value.busy) return
+        val parsed = SkillImportParser.parse(json)
+        if (parsed is SkillImportParser.Result.Rejected) {
+            _uiState.update {
+                it.copy(
+                    message = "技能导入失败：${parsed.errors.joinToString("；").take(300)}",
+                    messageIsError = true,
+                )
+            }
+            return
+        }
+        val skill = parsed as SkillImportParser.Result.Parsed
+        _uiState.update { it.copy(busy = true, message = null) }
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val existing = withContext(Dispatchers.IO) { repo.getSkill(skill.skillId) }
+            val record = SkillRecord(
+                id = skill.skillId,
+                name = skill.name,
+                description = skill.description,
+                currentVersion = skill.version,
+                scope = skill.scope,
+                state = existing?.state ?: SkillStateValue.DRAFT,
+                enabled = existing?.enabled == true,
+                riskLevel = "R1",
+                source = skill.source,
+                createdAt = existing?.createdAt ?: now,
+                updatedAt = now,
+            )
+            val revision = SkillRevisionRecord(
+                id = 0L,
+                skillId = skill.skillId,
+                version = skill.version,
+                dslJson = skill.dslJson,
+                state = SkillStateValue.DRAFT,
+                createdBy = skill.createdBy,
+                approvedBy = null,
+                createdAt = now,
+                approvedAt = null,
+                testReportJson = null,
+                changeReason = if (existing == null) "用户导入技能草稿" else "用户导入新版本",
+            )
+            withContext(Dispatchers.IO) {
+                repo.saveSkill(record)
+                repo.saveSkillRevision(revision)
+            }
+            container.notifyDataChanged()
+            _uiState.update { it.copy(busy = false, message = "技能草稿已保存（状态 DRAFT，需手动启用）") }
+            refreshAll(ready)
+        }
+    }
+
+    /** 用户批准/启用：走 SkillLifecycle 状态链到 ACTIVE；任一非法转移即失败。 */
+    fun enableSkill(id: String) {
+        val ready = handle ?: return
+        val repo = skillRepository ?: return
+        if (_uiState.value.busy) return
+        _uiState.update { it.copy(busy = true, message = null) }
+        viewModelScope.launch {
+            val outcome = withContext(Dispatchers.IO) { enableSkillLocally(repo, id) }
+            _uiState.update {
+                it.copy(
+                    busy = false,
+                    message = outcome,
+                    messageIsError = outcome.startsWith("ENABLE_FAILED"),
+                )
+            }
+            if (!outcome.startsWith("ENABLE_FAILED")) container.notifyDataChanged()
+            refreshAll(ready)
+        }
+    }
+
+    private suspend fun enableSkillLocally(repo: SkillRepository, id: String): String {
+        val current = repo.getSkill(id) ?: return "ENABLE_FAILED:SKILL_NOT_FOUND"
+        val from = runCatching { SkillState.valueOf(current.state) }.getOrDefault(SkillState.DRAFT)
+        var state = from
+        val chain = listOf(SkillState.VALIDATED, SkillState.DRY_RUN_PASSED, SkillState.APPROVED, SkillState.ACTIVE)
+        for (target in chain) {
+            when (SkillLifecycle.transition(state, target)) {
+                is SkillTransition.Accepted -> state = target
+                is SkillTransition.Rejected -> return "ENABLE_FAILED:ILLEGAL_${state.name}->${target.name}"
+            }
+        }
+        val now = System.currentTimeMillis()
+        repo.saveSkill(
+            current.copy(state = SkillStateValue.ACTIVE, enabled = true, updatedAt = now),
+        )
+        repo.saveSkillRevision(
+            SkillRevisionRecord(
+                id = 0L,
+                skillId = id,
+                version = current.currentVersion,
+                dslJson = repo.getSkillRevision(id, current.currentVersion)?.dslJson ?: "",
+                state = SkillStateValue.ACTIVE,
+                createdBy = "user-enable",
+                approvedBy = "user",
+                createdAt = now,
+                approvedAt = now,
+                testReportJson = "user-approved",
+                changeReason = "用户启用（批准）",
+            ),
+        )
+        return "已启用为 ACTIVE"
+    }
+
+    /** 回滚到上一版本：无历史明确失败，不假装成功。 */
+    fun rollbackSkill(id: String) {
+        val ready = handle ?: return
+        val repo = skillRepository ?: return
+        if (_uiState.value.busy) return
+        _uiState.update { it.copy(busy = true, message = null) }
+        viewModelScope.launch {
+            val outcome = withContext(Dispatchers.IO) { rollbackSkillLocally(repo, id) }
+            _uiState.update {
+                it.copy(
+                    busy = false,
+                    message = outcome,
+                    messageIsError = outcome.startsWith("ROLLBACK_FAILED"),
+                )
+            }
+            if (!outcome.startsWith("ROLLBACK_FAILED")) container.notifyDataChanged()
+            refreshAll(ready)
+        }
+    }
+
+    private suspend fun rollbackSkillLocally(repo: SkillRepository, id: String): String {
+        val current = repo.getSkill(id) ?: return "ROLLBACK_FAILED:SKILL_NOT_FOUND"
+        val revisions = repo.listSkillRevisions(id)
+        val decision = SkillRollbackPolicy.decide(revisions, current.currentVersion)
+        return when (decision) {
+            is SkillRollbackPolicy.Decision.Rejected -> "ROLLBACK_FAILED:${decision.code}"
+            is SkillRollbackPolicy.Decision.Accepted -> {
+                val target = decision.target
+                val now = System.currentTimeMillis()
+                repo.saveSkill(
+                    current.copy(
+                        currentVersion = target.version,
+                        state = target.state.ifBlank { current.state },
+                        updatedAt = now,
+                    ),
+                )
+                repo.saveSkillRevision(
+                    SkillRevisionRecord(
+                        id = 0L,
+                        skillId = id,
+                        version = "${target.version}+rollback@$now",
+                        dslJson = target.dslJson,
+                        state = target.state,
+                        createdBy = "user-rollback",
+                        approvedBy = "user",
+                        createdAt = now,
+                        approvedAt = now,
+                        testReportJson = null,
+                        changeReason = "回滚到 ${target.version}",
+                    ),
+                )
+                "已回滚到 ${target.version}"
+            }
+        }
+    }
+
+    // ---- 进化提案 ----
+
+    fun createProposal(title: String, goal: String, problem: String, scope: String) {
+        val ready = handle ?: return
+        val repo = proposalRepository ?: return
+        if (_uiState.value.busy) return
+        if (title.isBlank()) {
+            _uiState.update { it.copy(message = "提案标题不能为空", messageIsError = true) }
+            return
+        }
+        _uiState.update { it.copy(busy = true, message = null) }
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val record = EvolutionProposalRecord(
+                id = UUID.randomUUID().toString(),
+                title = title.trim(),
+                goal = goal.trim().takeIf { it.isNotBlank() },
+                problem = problem.trim().takeIf { it.isNotBlank() },
+                scope = scope.trim().takeIf { it.isNotBlank() },
+                affectedModulesJson = null,
+                testRequirements = null,
+                risks = null,
+                status = ProposalStatus.DRAFT,
+                createdAt = now,
+                updatedAt = now,
+                approvedAt = null,
+                decidedBy = null,
+                resultSummary = null,
+            )
+            withContext(Dispatchers.IO) { repo.create(record) }
+            container.notifyDataChanged()
+            _uiState.update { it.copy(busy = false, message = "进化提案已创建（DRAFT）") }
+            refreshAll(ready)
+        }
+    }
+
+    fun clearMessage() {
+        _uiState.update { it.copy(message = null, messageIsError = false) }
+    }
+
+    private suspend fun refreshAll(ready: AppContainer.Bootstrapped) {
+        val skillsRepo = skillRepository ?: return
+        val experiencesRepo = experienceRepository ?: return
+        val proposalsRepo = proposalRepository ?: return
+        val snapshot = withContext(Dispatchers.IO) {
+            val experiences = experiencesRepo.list(limit = 100).map { experienceUi(it) }
+            val skills = skillsRepo.listSkills().map { skillUi(skillsRepo, it) }
+            val proposals = proposalsRepo.list(limit = 50).map { proposalUi(it) }
+            Snapshot(experiences, skills, proposals)
+        }
+        _uiState.update {
+            it.copy(experiences = snapshot.experiences, skills = snapshot.skills, proposals = snapshot.proposals)
+        }
+    }
+
+    private suspend fun skillUi(repo: SkillRepository, record: SkillRecord): SkillUi {
+        val revisions = repo.listSkillRevisions(record.id)
+        return SkillUi(
+            id = record.id,
+            name = record.name,
+            description = record.description,
+            currentVersion = record.currentVersion,
+            state = record.state,
+            enabled = record.enabled,
+            riskLevel = record.riskLevel,
+            source = record.source,
+            revisionCount = revisions.size,
+            latestVersion = revisions.lastOrNull()?.version,
+        )
+    }
+
+    private fun experienceUi(record: LearnedExperienceRecord): ExperienceUi = ExperienceUi(
+        id = record.id,
+        kind = record.kind,
+        title = record.title,
+        content = record.content,
+        status = record.status,
+        useCount = record.useCount,
+        successCount = record.successCount,
+        failureCount = record.failureCount,
+        confidence = record.confidence,
+        pinned = record.pinned,
+        updatedAt = record.updatedAt,
+    )
+
+    private fun proposalUi(record: EvolutionProposalRecord): ProposalUi = ProposalUi(
+        id = record.id,
+        title = record.title,
+        goal = record.goal,
+        problem = record.problem,
+        scope = record.scope,
+        status = record.status,
+        createdAt = record.createdAt,
+    )
+
+    private data class Snapshot(
+        val experiences: List<ExperienceUi>,
+        val skills: List<SkillUi>,
+        val proposals: List<ProposalUi>,
+    )
+}

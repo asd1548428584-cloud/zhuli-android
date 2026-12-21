@@ -23,6 +23,14 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+import com.zhuli.assistant.core.privacy.egress.EgressAuditSummary
+import com.zhuli.assistant.core.privacy.egress.EgressConsent
+import com.zhuli.assistant.core.privacy.egress.EgressDecision
+import com.zhuli.assistant.core.privacy.egress.EgressGateway
+import com.zhuli.assistant.core.privacy.egress.EgressPurpose
+import com.zhuli.assistant.core.privacy.egress.OutboundRequest
+import com.zhuli.assistant.core.privacy.egress.PayloadSchema
+import com.zhuli.assistant.core.privacy.egress.EgressRequestOptions
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
@@ -46,7 +54,12 @@ import kotlin.coroutines.resumeWithException
  *    are never put into exceptions shown to the UI.
  *  - Streaming is cancelable: cancelling the Flow cancels the underlying HTTP call immediately.
  *
- * A2 will place the unified EgressGateway in front of buildCall/stream body creation.
+ * A2 guarantees (V1.4 §6.4):
+ *  - Every complete/stream body is fully built, then forced through [gateway]; only the gateway's
+ *    sanitized payload is ever sent. There is no path that bypasses the gateway.
+ *  - Blocked requests throw [ProviderException] with [ProviderErrorKind.PRIVACY_BLOCKED] before any
+ *    network I/O; audit summaries (no content) are reported via [auditHandler].
+ *  - testConnection sends no user data: EMPTY_BODY schema with CONNECTION_TEST consent only.
  */
 class OpenAiCompatibleClient(
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
@@ -55,6 +68,8 @@ class OpenAiCompatibleClient(
         .readTimeout(90, TimeUnit.SECONDS)
         .build(),
     private val json: Json = Json { ignoreUnknownKeys = true; isLenient = false },
+    private val gateway: EgressGateway = EgressGateway(),
+    private val auditHandler: (EgressAuditSummary) -> Unit = {},
 ) : ChatModelClient {
 
     override suspend fun complete(request: ChatRequest, apiKey: String): ChatResponse {
@@ -235,6 +250,15 @@ class OpenAiCompatibleClient(
                 ProviderException(ProviderErrorKind.BAD_REQUEST, requestId = e.code),
             )
         }
+        val gateBlock = try {
+            gatedEmptyBody("${normalized.id}")
+            null
+        } catch (e: ProviderException) {
+            e
+        }
+        if (gateBlock != null) {
+            return ConnectionTestResult.Failure(gateBlock)
+        }
         val request = try {
             Request.Builder()
                 .url("${normalized.baseUrl}/models")
@@ -271,12 +295,66 @@ class OpenAiCompatibleClient(
 
     private fun buildChatCall(request: ChatRequest, apiKey: String, stream: Boolean): Call {
         if (apiKey.isBlank()) throw ProviderException(ProviderErrorKind.AUTH, requestId = request.requestId)
+        val body = gatedChatBody(request, stream)
         return buildCallFromUrl(
             request = request,
             apiKey = apiKey,
             stream = stream,
             url = "${request.baseUrl.trimEnd('/')}/chat/completions",
+            bodyText = body,
         )
+    }
+
+    /**
+     * 唯一出网口：构造完整 JSON → EgressGateway → 返回真正要发送的（脱敏后）请求体。
+     * 阻断时先写审计，再抛 [ProviderException]（PRIVACY_BLOCKED），绝不发起网络请求。
+     */
+    private fun gatedChatBody(request: ChatRequest, stream: Boolean): String {
+        val payloadJson = buildChatRequestBody(request, stream)
+        val outcome = gateway.evaluate(
+            OutboundRequest(
+                requestId = request.requestId,
+                providerId = request.providerId,
+                modelId = request.modelId,
+                payloadJson = payloadJson,
+                schema = PayloadSchema.OPENAI_CHAT_COMPLETIONS,
+                options = request.egress,
+            ),
+        )
+        auditHandler(outcome.audit)
+        return when (outcome) {
+            is EgressDecision.Allowed -> outcome.sanitizedPayloadJson
+            is EgressDecision.Blocked -> throw ProviderException(
+                ProviderErrorKind.PRIVACY_BLOCKED,
+                requestId = request.requestId,
+                egressBlockReason = outcome.code.name,
+            )
+        }
+    }
+
+    /** 连接测试：无用户数据，EMPTY_BODY + CONNECTION_TEST 授权。 */
+    private fun gatedEmptyBody(requestId: String) {
+        val outcome = gateway.evaluate(
+            OutboundRequest(
+                requestId = requestId,
+                providerId = requestId,
+                modelId = "",
+                payloadJson = "{}",
+                schema = PayloadSchema.EMPTY_BODY,
+                options = EgressRequestOptions(
+                    purpose = EgressPurpose.CONNECTION_TEST,
+                    consent = EgressConsent(allowedPurposes = setOf(EgressPurpose.CONNECTION_TEST)),
+                ),
+            ),
+        )
+        auditHandler(outcome.audit)
+        if (outcome is EgressDecision.Blocked) {
+            throw ProviderException(
+                ProviderErrorKind.PRIVACY_BLOCKED,
+                requestId = requestId,
+                egressBlockReason = outcome.code.name,
+            )
+        }
     }
 
     private fun buildCallFromUrl(
@@ -284,8 +362,8 @@ class OpenAiCompatibleClient(
         apiKey: String,
         stream: Boolean,
         url: String,
+        bodyText: String,
     ): Call {
-        val bodyText = buildChatRequestBody(request, stream)
         val httpRequest = try {
             Request.Builder()
                 .url(url)

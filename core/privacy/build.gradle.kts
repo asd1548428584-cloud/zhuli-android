@@ -8,7 +8,9 @@ kotlin {
 
 dependencies {
     api(project(":core:model"))
+    implementation(libs.kotlinx.serialization.json)
 
     testImplementation(libs.junit)
     testImplementation(libs.truth)
+    testImplementation(libs.kotlinx.serialization.json)
 }

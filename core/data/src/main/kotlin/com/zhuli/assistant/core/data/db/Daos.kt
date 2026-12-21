@@ -2,6 +2,7 @@ package com.zhuli.assistant.core.data.db
 
 import androidx.room.Dao
 import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Upsert
 
@@ -96,4 +97,79 @@ interface ConversationDao {
 
     @Query("UPDATE message SET status = :status, errorCode = :errorCode WHERE status = 'STREAMING'")
     suspend fun markStreamingAs(status: String, errorCode: String): Int
+}
+
+@Dao
+interface OutboundAuditDao {
+    @Insert
+    suspend fun insert(entity: OutboundAuditEntity): Long
+
+    @Query("SELECT * FROM outbound_audit ORDER BY recordedAt DESC, id DESC LIMIT :limit")
+    suspend fun recent(limit: Int): List<OutboundAuditEntity>
+
+    @Query("SELECT COUNT(*) FROM outbound_audit")
+    suspend fun count(): Int
+
+    @Query("SELECT COUNT(*) FROM outbound_audit WHERE allowed = 0")
+    suspend fun blockedCount(): Int
+}
+
+@Dao
+interface SourceDao {
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIgnore(entity: SourceRecordEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: SourceRecordEntity)
+
+    @Query("SELECT * FROM source_record WHERE id = :id")
+    suspend fun get(id: String): SourceRecordEntity?
+
+    @Query("SELECT * FROM source_record WHERE deletedAt IS NULL ORDER BY capturedAt DESC, id DESC LIMIT :limit")
+    suspend fun recent(limit: Int): List<SourceRecordEntity>
+
+    @Query("SELECT * FROM source_record WHERE deletedAt IS NULL AND sourceType = :sourceType ORDER BY capturedAt DESC, id DESC LIMIT :limit")
+    suspend fun recentByType(sourceType: String, limit: Int): List<SourceRecordEntity>
+
+    @Query("SELECT COUNT(*) FROM source_record WHERE deletedAt IS NULL")
+    suspend fun countActive(): Int
+
+    @Query("SELECT COUNT(*) FROM source_record WHERE deletedAt IS NULL AND sourceType = :sourceType")
+    suspend fun countActiveByType(sourceType: String): Int
+
+    @Query("SELECT * FROM source_record WHERE deletedAt IS NULL AND sourceType = :sourceType AND capturedAt < :beforeMillis ORDER BY capturedAt ASC")
+    suspend fun expiredCandidates(sourceType: String, beforeMillis: Long): List<SourceRecordEntity>
+
+    @Query("UPDATE source_record SET deletedAt = :deletedAt, contentText = '', title = NULL, metadataJson = NULL WHERE id = :id AND deletedAt IS NULL")
+    suspend fun markDeleted(id: String, deletedAt: Long): Int
+
+    @Query("DELETE FROM source_record WHERE deletedAt IS NOT NULL AND deletedAt < :beforeMillis")
+    suspend fun purgeDeletedBefore(beforeMillis: Long): Int
+}
+
+@Dao
+interface DataSourceConfigDao {
+    @Query("SELECT * FROM data_source_config WHERE sourceType = :sourceType")
+    suspend fun get(sourceType: String): DataSourceConfigEntity?
+
+    @Query("SELECT * FROM data_source_config ORDER BY sourceType ASC")
+    suspend fun all(): List<DataSourceConfigEntity>
+
+    @Upsert
+    suspend fun upsert(entity: DataSourceConfigEntity)
+}
+
+@Dao
+interface NotificationSourceRuleDao {
+    @Query("SELECT * FROM notification_source_rule ORDER BY packageName ASC")
+    suspend fun all(): List<NotificationSourceRuleEntity>
+
+    @Query("SELECT * FROM notification_source_rule WHERE packageName = :packageName")
+    suspend fun get(packageName: String): NotificationSourceRuleEntity?
+
+    @Upsert
+    suspend fun upsert(entity: NotificationSourceRuleEntity)
+
+    @Query("DELETE FROM notification_source_rule WHERE packageName = :packageName")
+    suspend fun delete(packageName: String)
 }

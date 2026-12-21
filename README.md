@@ -1,120 +1,135 @@
-# zhuli · 独立原生 Android 工程（V1.4 / A0–A1）
+# zhuli · 独立原生 Android 工程（V1.4 / 1.0.0 基线）
 
-按《zhuli 产品技术开发总规格 V1.4（需求校准 + 模块化能力 + 自动经验学习版）》建立的**新独立原生 Android 工程**。
-不是旧 LastChat/RikkaHub 壳的延续，也还不是可发布产品；A0（工程/加密/契约基线）已完成，当前推进到 **A1：API Provider、流式聊天、用量与预算**。
+按《zhuli 产品技术开发总规格 V1.4（需求校准 + 模块化能力 + 自动经验学习版）》建立的**新独立原生 Android 工程**，
+不是旧 LastChat/RikkaHub 壳的延续。A2–A11 模块及对应测试源码已全部写入，并完成统一编译、JVM 测试、lint、
+16 KB 静态门禁与 API 36 / API 37 / API 36-16 KB 三套模拟器的 instrumented 测试。
+
+**1.0.0 是自动化门禁通过的工程基线，不是可直接发布的产品验收结论**；未验证边界见下文和
+`docs/evidence/1.0-验证记录.md`。
 
 GitHub：<https://github.com/asd1548428584-cloud/zhuli-android>（Public，`main`）。
-CI 工作流 `ci` 已在 GitHub 上通过（unit tests / lint / Debug build / 16 KB 静态门禁）。
 
 | 项 | 当前值 |
 |---|---|
-| applicationId / namespace | `com.zhuli.assistant`（ADR-001 暂定） |
+| applicationId / namespace | `com.zhuli.assistant` |
 | 构建 | AGP 9.5.3 · Gradle 9.6.1 · Kotlin 2.3.20（Compose 插件带入）· JDK 17 |
 | SDK | compileSdk / targetSdk 37 · minSdk 28 · build-tools 37.0.0 |
-| 数据库 | Room 2.8.5 + SQLCipher for Android 4.22.0 · `zhuli.db` · schema v3 |
-| 版本 | `0.1.0-a1` (versionCode 2) |
-| Android 权限 | **0**（AndroidManifest 未声明任何 `uses-permission`） |
-| 旧仓库 | `asd1548428584-cloud/zhuli` @ `60b1253…` 仅作参考/迁移来源；不参与构建 |
+| 数据库 | Room 2.8.5 + SQLCipher for Android 4.22.0 · `zhuli.db` · schema **v5**（`5.json` 已导出） |
+| 版本 | `1.0.0`（versionCode 3，`BUILD_STAGE=1.0`） |
+| 新工程依赖 | 不依赖旧仓库代码；没有 `local-llm`、`workspace`、`web-ui`、终端或 React 壳 |
 
-## A0 已实现
+## 已实现模块
 
-- 独立 Gradle 工程：`:app`、`:core:model`（纯 Kotlin 契约）、`:core:privacy`（秘密扫描与诊断属性策略）、`:core:data`（Room/SQLCipher/Keystore/Repository）。
-- 单 Activity、Compose + Material3、四个主入口：**聊天 / 工作台 / 记忆 / 设置**。聊天与记忆为 A0 占位页；工作台显示真实运行状态。
-- **Capability 契约**：`CapabilityManifest` / `CapabilityProvider` / `CapabilityHost` / `CapabilityRegistry`，含版本兼容校验、依赖顺序启动、逆序停止、固定失败码。内置模块 `core.appearance` 注册唯一的示例设置。
-- **开放设置契约**：`SettingDefinition`（类型/默认值/范围/选项/影响说明/是否自动可调）、`SettingsRegistry`、Room 持久化、统一设置 UI（ENUM/BOOLEAN/INTEGER/STRING 编辑器，恢复默认）。
-- **加密数据库**：首次启动生成 32 字节随机口令；AndroidKeyStore AES-256-GCM 包装后存 `zhuli_db_key` SharedPreferences；SQLCipher `SupportOpenHelperFactory` 打开 Room。启动时强制打开并检查文件头，若仍是明文 SQLite 头则 `ENCRYPTION_NOT_ACTIVE` 阻塞，不回退明文。固定阻塞码见 `AppContainer`。
-- **SecretStore**：`KeystoreSecretStore` 以独立 Keystore 密钥逐项 AES-GCM 包装，不落明文；已用测试用假秘密验证。
-- **结构化诊断**：`diagnostic_event` 表没有正文字段；属性通过 `DiagnosticAttributePolicy` 白名单过滤（内容类键、自由文本、秘密形态一律丢弃）。`core:privacy` 提供 `SecretScanner` 基线（API Key、JWT、Bearer、私钥块、卡号 Luhn、证件号、验证码等）。
-- **A0 本地数据测试**：工作台按钮写入 `LOCAL_PROBE` 诊断事件并立即读回核对（不是业务数据）。
-- Room schema `1.json`（仅诊断表）与 `2.json`（加重设置表）已导出并提交；`MIGRATION_1_2` 与真实 SQLCipher 库的 v1→v2 迁移测试已实现。
-- 系统备份关闭：`allowBackup=false`，`backup_rules.xml` 与 `data_extraction_rules.xml` 排除全部 domain。
-- 16 KB 静态门禁脚本 `scripts/check-16kb.py`；CI 工作流 `.github/workflows/ci.yml`（单测、lint、Debug 构建、16 KB 静态门禁）。
+- **A0 基座**：独立 Gradle 工程、单 Activity Compose + Material3 四入口（聊天 / 工作台 / 记忆 / 设置）、
+  Capability/Settings/诊断/SecretStore 契约、SQLCipher + Keystore 加密数据库、Room 迁移、系统备份关闭、16 KB 静态门禁。
+- **A1 聊天基座**：OpenAI-compatible Chat（complete/stream/testConnection）、SSE 取消与恢复、Provider 密钥
+  Keystore 单存、API 用量与本地日/月/单任务预算硬门、流式消息持久化与 `STREAMING→INTERRUPTED` 恢复。
+- **A2 出网隐私门**：`EgressGateway` + 严格 payload 白名单校验；用途/授权显式绑定；硬红线整轮阻断；
+  D2 脱敏；二进制上传单独许可；无正文/密钥审计摘要并落库。Chat、Embedding、Memory 抽取、Planner、检索均由同一门禁出网；
+  聊天页、工作台审计卡可见处理结果。聊天启用记忆检索背景时仍显式携带 CHAT 出网授权与 D2 等级。
+- **A3 采集与数据源**：`platform:capture` 通知监听、短信、分享/链接、日历、提醒、联系人、通话、AppUsage、位置读取器；
+  `CaptureRuntime` 安装与 fail-closed 开关；默认通知白名单；来源幂等入库、保留期清理、软删除；
+  设置页可逐来源授权启用、允许 API 处理、选择保留天数并维护通知白名单。
+- **A4/A5 记忆与检索**：候选校验、主体归属、敏感值不记忆、去重、冲突裁决、墓碑与修订链、排序；
+  `MemoryRepository`（Room v5：候选/事实/证据/关系/实体/修订/向量）；经 EgressGateway 的抽取、Embedding 批量索引与
+  关键词+cosine 混合检索；Embedding 失败自动降级关键词；记忆页支持搜索、抽取、重建索引、候选接受/拒绝、纠正与删除。
+- **A6 后台任务**：数据库事实源 + WorkManager 2.12 触发（60 分钟周期，唯一任务 KEEP）；租约回收、原子领取、心跳、
+  进度/分块让出、失败/重试/暂停/取消；`RETENTION_SWEEP`、按来源入队的 `BATCH_ANALYZE`、`EMBEDDING_REBUILD` 已注册；
+  未注册 handler 不伪造成功（`Paused(HANDLER_NOT_REGISTERED)`）。未设置充电/电量硬约束。
+- **A7/A8 Agent 与审批**：纯逻辑 `core:agent`（任务状态机、计划校验/循环上限、PolicyEngine、一次性审批绑定、
+  工具注册/幂等/UNKNOWN 恢复、SecurityKernel、Skill DSL/工作流骨架）；app 内 Planner（PLAN 用途出网）、
+  6 个真实工具（内存检索、提醒读取、日历读取、创建提醒、创建/删除日历事件；R2 逐次审批，R3 不提供）、
+  Agent/审批/工具执行 Room 仓储、工作台任务与审批卡。审批只绑定一次具体参数与工具版本。
+- **A9/A10 学习与技能**：`core:brief` 简报/勿扰/主动发送限频/建议阈值纯逻辑；本地统计今日简报；经验/常用指令新增/停用；
+  技能 JSON 导入校验、草稿、用户启用、版本保留/回滚；进化提案记录与列表。**未接入 WorkManager 简报通知与完整自动经验管线。**
+- **A11 备份与恢复**：`core:backup` ZLB1 口令容器（PBKDF2-HMAC-SHA256 210k + AES-256-GCM + 随机盐/IV/AAD）；
+  app 层按业务表白名单导出逻辑 JSON 快照、加密、原子写入与清单记录；导入先解密预览（表/行数/结构匹配），
+  用户确认后事务内按外键顺序恢复；恢复前自动恢复点；恢复完成后要求重启 App。不导出 Keystore 密钥或 API Key。
+- **完整设置/工作台/记忆页**：工作台显示数据库/探针/用量/审计/来源/任务审批；设置页包含 Provider、预算、Embedding 模型、
+  数据源、简报/经验/技能、备份恢复与通用设置。
 
-## A1 已实现
+## 验证结果（2026-12-21，本机）
 
-- `:core:ai` 纯 Kotlin 模块：`ChatModelClient`（complete/stream/testConnection）、OpenAI-compatible Chat Completions
-  客户端（OkHttp 4.12 + kotlinx.serialization-json）、tool calling 契约、错误分类（AUTH/429/5xx/超时/网络/非法响应）。
-- SSE 流式解析 + 可取消（取消 Flow 立即取消 OkHttp Call）；`[DONE]`/usage/finish_reason/tool_call delta 解析；
-  缺 finish_reason/[DONE]、非法 JSON/SSE 走 `INVALID_RESPONSE`。
-- Provider 设置 UI：Base URL（默认必须 HTTPS，仅回环地址允许 http 供本机 mock）、模型 ID、显示名称、输入/输出价格；
-  保存前校验；API Key 只经 `KeystoreSecretStore` 保存，`provider_config` 表无密钥列；提供 `/models` 连接测试。
-- 聊天页从占位改为真实对话：发送/流式回复/停止、消息气泡、错误可读文案、无 Provider 时禁用输入；消息每次增量写入
-  Room（`message` 表），重启后把遗留 `STREAMING` 标 `INTERRUPTED(PROCESS_RESTARTED)` 并保留已有部分。
-- 预算硬门：本地自然日/自然月费用上限 + 单任务调用上限（0=不限）；请求前在本地检查，达线返回固定决策并不发起网络请求；
-  设置中可编辑每日/每月预算（元）与单任务上限，预置示例价格按“元/百万 token”换算成微元。
-- `api_usage` 账单：provider/model/用途/请求 ID、输入/输出/total tokens、估算费用（微元）、是否估算、成功、重试次数、
-  耗时、错误码；供应商 usage 优先，缺失时用保守 token 估算并标记 `usageEstimated=true`。
-- Room schema v3，新增 `provider_config`、`api_usage`、`conversation`、`message`；`MIGRATION_2_3` 与 v1→v3 加密库迁移测试通过。
-- `core.appearance` 与 `core.ai` 两个内置 Capability 模块；A1 的聊天编排在 `ChatViewModel`（预算检查→取密钥→流式请求→落库→记账）。
-- A1 新增 JVM 测试 20 个（core:ai 18 + app 2）；模拟器测试更新为 core:data 10 个 + app 1 个（含 provider/usage 持久化）。
-- **A2 尚未实现**：当前请求体构造点集中，下一批将接入 EgressGateway（全请求体扫描/脱敏/硬阻断/审计，fail-closed）。
+| 门禁 | 结果 |
+|---|---|
+| 统一构建 | `BUILD SUCCESSFUL`；Debug APK、app androidTest APK、core:data androidTest APK 均构建成功 |
+| JVM 单元测试 | **524 / 524 通过**：core:model 11、privacy 30、ai 53、memory 64、agent 82、brief 7、backup 7、platform:capture 86、app 184 |
+| Android lint | **0 errors, 10 warnings**（7 个依赖新版本、1 个 obsolete 资源目录、2 个 ViewModel 持有 Context 警告） |
+| API 36（4096） | core:data **39/39**，app **1/1**（`MainNavigationTest`） |
+| API 37（4096） | core:data **39/39**，app **1/1** |
+| API 36 · 16 KB（16384） | core:data **39/39**，app **1/1** |
+| 16 KB 静态门禁 | `RESULT: PASS (8 native entries, all 16 KB aligned)`；`zipalign -c -P 16 -v 4` 成功 |
+| Debug APK | `1.0.0` (versionCode 3)，44,850,014 字节，SHA-256 `EDEDB0D4D86016A928DAA0A99FE95E6ABF6AD0BADCA077518DD124026505FA73` |
 
-## 模块
+完整命令、原始数字、首次失败与修复、AVD/API/page-size、以及未验证边界见
+`docs/evidence/1.0-验证记录.md`。CI 工作流已加入新模块 JVM 测试与 androidTest 编译；推送后以 GitHub Actions 实际结果为准。
+
+## 模块结构
 
 ```text
 zhuli-android/
-├── app/                     # 单 Activity、Compose UI、AppContainer、AppViewModel、core.appearance
-├── core/model/              # 纯 Kotlin：Capability、Settings、Diagnostic、SecretStore、DataClass/RiskLevel
-├── core/privacy/            # 纯 Kotlin：SecretScanner、DiagnosticAttributePolicy（A2 的起点，不是完整 EgressGateway）
-├── core/ai/                 # 纯 Kotlin：Chat/Tool 契约、OpenAI-compatible 客户端、预算/费用/Token 估算
-├── core/data/               # Room Schema/DAO、SQLCipher 工厂、KeystoreCipher、SecretStore、Repositories
-├── docs/adr/                # ADR-001 / ADR-002 / ADR-003 / ADR-004（草案）
-├── docs/evidence/           # A0 / A1 验证记录（命令、AVD/API/page size、真实结果与边界）
-├── scripts/                 # check-16kb.py、dev-env.ps1
-└── .github/workflows/       # CI
+├── app/                     # 单 Activity、Compose UI、ViewModel、AppContainer、后台/记忆/Agent/备份接线
+├── core/model/              # Capability、Settings、Diagnostic、SecretStore、DataClass/RiskLevel
+├── core/privacy/            # SecretScanner、诊断属性策略、EgressGateway 与 payload 校验
+├── core/ai/                 # Chat/Embedding 客户端、预算/费用、向量数学、Provider 配置
+├── core/data/               # Room v5、SQLCipher、DAO、20+ 仓储、迁移与 instrumented 测试
+├── core/memory/             # 记忆纯逻辑（校验/去重/冲突/修订/排序/经验策略）
+├── core/agent/              # 任务/计划/策略/审批/工具/幂等/技能 DSL/工作流/安全内核
+├── core/brief/              # 简报、勿扰、主动服务阈值纯逻辑
+├── core/backup/             # ZLB1 口令加密容器
+├── platform/capture/        # Android 采集适配器、权限/提醒/分享/通知
+├── docs/adr/                # ADR-001..004
+├── docs/evidence/           # A0、A1、1.0 验证记录
+├── docs/plans/              # 全模块蓝图与编写进度
+└── scripts/                 # check-16kb.py、dev-env.ps1
 ```
 
-依赖方向：`app → core:data → core:ai → core:model`、`app → core:data → core:privacy → core:model`。**新工程没有旧仓库任何模块依赖**，也没有 `local-llm`、`workspace`、`web-ui`、终端或 React 壳。
-
-## 本地构建（本机）
+## 本地构建
 
 ```powershell
 cd D:\dshgongzuoqu\zhuli\zhuli-android
 . .\scripts\dev-env.ps1                          # JDK 17 + Android SDK（D:\Android\Sdk）
 
-.\gradlew.bat --no-daemon :core:model:test :core:privacy:test :core:ai:test :app:testDebugUnitTest
-.\gradlew.bat --no-daemon :app:assembleDebug
-.\gradlew.bat --no-daemon :app:lintDebug
+.\gradlew.bat --no-daemon :core:model:test :core:privacy:test :core:ai:test :core:memory:test `
+  :core:agent:test :core:brief:test :core:backup:test :platform:capture:testDebugUnitTest :app:testDebugUnitTest `
+  :app:lintDebug :app:assembleDebug :core:data:assembleDebugAndroidTest :app:assembleDebugAndroidTest
 
-# 需要先起一个 AVD，见 docs/evidence/A0-验证记录.md
 $env:ANDROID_SERIAL = "emulator-5554"
 .\gradlew.bat --no-daemon :core:data:connectedDebugAndroidTest :app:connectedDebugAndroidTest
 ```
 
-首次克隆后启用本地钩子（检查空白、禁止入库的数据库/密钥/截图路径、拦截真实形态的秘密值）：
+首次克隆后启用本地钩子（检查空白、禁止入库数据库/密钥/截图、拦截真实形态秘密）：
 
 ```powershell
 git config core.hooksPath .githooks
 ```
 
-本机 AVD：`zhuli_api36`（Android 16 / API 36 / google_apis x86_64）、`zhuli_api37`（Android 17 / API 37）、
-`zhuli_api36_16k`（Android 16 / API 36 / 16 KB 页，`google_apis_ps16k`）。
-Gradle wrapper 走腾讯镜像（本机直连 services.gradle.org 会重定向到被阻断的 GitHub 地址）；校验和来自官方 `.sha256`。
+本机 AVD：`zhuli_api36`（API 36 / 4096）、`zhuli_api37`（API 37 / 4096）、
+`zhuli_api36_16k`（API 36 / 16384，`google_apis_ps16k`）。Gradle wrapper 走腾讯镜像；CI 需要可访问
+`mirrors.cloud.tencent.com`、Google Maven 与 Maven Central。
 
-CI 需要可访问 `mirrors.cloud.tencent.com`、Google Maven 与 Maven Central。若远端 CI 无法访问镜像，可把 wrapper 的
-`distributionUrl` 改成官方地址，但需先确认校验和一致。
+## 明确未验证 / 未做的边界
 
-## 验证
-
-所有数字以 `docs/evidence/A0-验证记录.md` 与 `docs/evidence/A1-验证记录.md` 为准；这些文件记录实际执行的命令、AVD/API/page size 与未覆盖范围。
-不要在未执行的情况下把 JVM 单测写成“模拟器通过”，也不要把模拟器写成“真机通过”。
-
-## 当前明确未做（不宣称已实现）
-
-- **EgressGateway 统一隐私出口（A2）**：A1 的 `core:privacy` 只有 SecretScanner/诊断属性策略基线；所有出网请求在 A2 才能强制执行完整扫描/脱敏/硬阻断/审计；在此之前不得把 A1 当作隐私验收通过。
-- Agent / 记忆抽取 / 数据采集迁移 / 技能工作流 / 备份加密等模块尚未接入；
-- Capability 的工具执行器、Policy/Approval、迁移注册等只有最小声明/注册契约，不是完整 Agent；
-- A0 的备份测试是**关闭数据库后的加密文件复制** PoC，不是用户可见备份；跨设备加密导出与用户口令 KDF 在 A11 前定稿；
-- 未连接/验证努比亚 Z70 Ultra / 星云 OS；目标 ROM 专项按规格留到 Release Candidate；
-- CI 只跑在 `ubuntu-latest`（JVM 单测、lint、Debug 构建、16 KB 静态门禁）；三台模拟器的 instrumented 测试是本地执行的，CI 未包含模拟器任务。
-- 聊天 UI 只覆盖 A1 文本对话与 tool calling 契约解析；工具执行、审批、多轮多 Agent 编排未接入。
+- 自动化测试未调用真实第三方模型 API（Chat/Embedding 用 MockWebServer 验证协议与隐私门）；
+  Planner 真实模型端到端、Memory 抽取/索引端到端、实时聊天记忆注入效果未做真实 Key 验收。
+- Agent Runtime 的 Room + CalendarContract + AlarmManager 真实副作用路径、审批跨进程恢复未做 instrumented 测试；
+  审批参数原文仅进程内缓存，进程被杀后待审批无法执行（固定 `APPROVAL_ARGS_UNAVAILABLE`）。
+- 备份恢复的事务恢复流程只有纯 JVM 编解码测试，未做 instrumented 端到端恢复验证；恢复后必须重启 App。
+- WorkManager 真实调度、杀进程恢复、约束/暂停设置未在三台 AVD 上以等待周期方式验证；Android 后台调度不保证准点。
+  后台周期/网络策略设置项尚未注册，仍用常量默认。
+- Health Connect 仍为接口/权限 stub，未接真实健康数据 SDK；通知/日历等运行时权限申请引导未完整覆盖，
+  Agent 工具缺权限时返回固定错误码（不会崩溃）。
+- 新增页面仅由 `MainNavigationTest` 的四入口烟测覆盖（工作台/记忆/设置进入），Agent/记忆/备份/技能的交互没有 Compose 自动化。
+- 16 KB 结论来自三套 AVD 的测试运行与 APK 静态门禁；未连接目标真机（努比亚 Z70 Ultra / 星云 OS）验证。
+- CI 只运行 JVM 单测、lint、APK 与 androidTest 编译；三台模拟器的 instrumented 测试是本地执行，CI 未包含模拟器任务。
 
 ## 相关文档
 
-- `docs/adr/ADR-001-新App身份与仓库位置.md`（暂定）
+- `docs/evidence/1.0-验证记录.md`（本轮最终证据与边界）
+- `docs/evidence/A0-验证记录.md`、`docs/evidence/A1-验证记录.md`
+- `docs/plans/1.0-全模块实施蓝图.md`、`docs/plans/编写进度.md`
+- `docs/adr/ADR-001-新App身份与仓库位置.md`
 - `docs/adr/ADR-002-构建与SDK基线.md`
 - `docs/adr/ADR-003-API-Provider与预算口径.md`
-- `docs/adr/ADR-004-数据库加密与A0备份口径.md`（草案）
+- `docs/adr/ADR-004-数据库加密与A0备份口径.md`
 - `docs/legacy-inventory.md`
-- `docs/evidence/A0-验证记录.md`
-- `docs/evidence/A1-验证记录.md`

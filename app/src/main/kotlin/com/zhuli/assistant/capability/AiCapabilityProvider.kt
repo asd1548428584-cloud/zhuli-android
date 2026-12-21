@@ -57,6 +57,16 @@ class AiCapabilityProvider : CapabilityProvider {
             minValue = 1,
             maxValue = 50,
         ),
+        SettingDefinition(
+            id = EMBEDDING_MODEL_ID,
+            ownerModuleId = MODULE_ID,
+            title = "Embedding 模型 ID",
+            description = "用于记忆语义检索的云端 embedding 模型；留空则使用当前 Provider 配置的模型 ID。",
+            type = SettingType.STRING,
+            defaultValue = "",
+            impact = "修改后旧向量空间不再混用，需要点击「重建 Embedding 索引」生成新空间向量；模型切换失败时关键词检索仍可用。",
+            maxLength = 120,
+        ),
     )
 
     companion object {
@@ -64,6 +74,7 @@ class AiCapabilityProvider : CapabilityProvider {
         const val DAILY_LIMIT_ID: String = "budget.daily_limit_micros"
         const val MONTHLY_LIMIT_ID: String = "budget.monthly_limit_micros"
         const val PER_TASK_MAX_CALLS_ID: String = "budget.per_task_max_calls"
+        const val EMBEDDING_MODEL_ID: String = "embedding.model_id"
         const val MAX_LIMIT_MICROS: Long = 1_000_000_000_000L
         const val DEFAULT_PER_TASK_MAX_CALLS: Int = 8
     }

@@ -120,3 +120,104 @@ data class MessageEntity(
     val modelId: String?,
     val errorCode: String?,
 )
+
+/**
+ * 出网审计摘要（A2）。只含元数据/计数/固定原因码，绝不含 Prompt、正文、密钥或原始参数。
+ */
+@Entity(
+    tableName = "outbound_audit",
+    indices = [
+        Index(value = ["recordedAt"]),
+        Index(value = ["allowed"]),
+    ],
+)
+data class OutboundAuditEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val requestId: String,
+    val providerId: String,
+    val modelId: String,
+    val purpose: String,
+    val dataClass: String,
+    val schema: String,
+    val sourceIds: String?,
+    val scannedStringFields: Int,
+    val redactedStringFields: Int,
+    val scannedBytes: Long,
+    val attachmentCount: Int,
+    val allowed: Boolean,
+    val blockedReason: String?,
+    val recordedAt: Long,
+)
+
+/**
+ * 采集来源的唯一事实源（A3）。原始正文只存在本机加密数据库；出网前必须经 EgressGateway。
+ * status: ACTIVE / DELETED（删除时清空 contentText，保留无正文审计/墓碑）。
+ */
+@Entity(
+    tableName = "source_record",
+    indices = [
+        Index(value = ["capturedAt"]),
+        Index(value = ["sourceType"]),
+        Index(value = ["contentHash"]),
+        Index(value = ["deletedAt"]),
+        Index(value = ["sourceKey"], unique = true),
+    ],
+)
+data class SourceRecordEntity(
+    @PrimaryKey val id: String,
+    val sourceType: String,
+    val sourceRef: String?,
+    val sourceKey: String,
+    val capturedAt: Long,
+    val contentType: String,
+    val contentText: String,
+    val contentHash: String,
+    val originPackage: String?,
+    val title: String?,
+    val privacyLevel: String,
+    val retentionPolicy: String,
+    val metadataJson: String?,
+    val deletedAt: Long?,
+    val createdAt: Long,
+)
+
+@Entity(
+    tableName = "source_segment",
+    primaryKeys = ["sourceId", "segmentIndex"],
+    indices = [Index(value = ["sourceId"])],
+    foreignKeys = [
+        ForeignKey(
+            entity = SourceRecordEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["sourceId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+)
+data class SourceSegmentEntity(
+    val sourceId: String,
+    val segmentIndex: Int,
+    val messageId: String?,
+    val speaker: String?,
+    val startOffset: Int?,
+    val endOffset: Int?,
+    val textHash: String,
+    val createdAt: Long,
+)
+
+@Entity(tableName = "data_source_config")
+data class DataSourceConfigEntity(
+    @PrimaryKey val sourceType: String,
+    val enabled: Boolean,
+    val retentionDays: Int,
+    val allowApiProcessing: Boolean,
+    val updatedAt: Long,
+)
+
+@Entity(tableName = "notification_source_rule")
+data class NotificationSourceRuleEntity(
+    @PrimaryKey val packageName: String,
+    val appLabel: String?,
+    val enabled: Boolean,
+    val updatedAt: Long,
+)

@@ -1,6 +1,14 @@
 package com.zhuli.assistant.core.ai
 
 import com.google.common.truth.Truth.assertThat
+import com.zhuli.assistant.core.model.policy.DataClass
+import com.zhuli.assistant.core.privacy.egress.EgressAuditSummary
+import com.zhuli.assistant.core.privacy.egress.EgressConsent
+import com.zhuli.assistant.core.privacy.egress.EgressGateway
+import com.zhuli.assistant.core.privacy.egress.EgressPurpose
+import com.zhuli.assistant.core.privacy.egress.EgressRequestOptions
+import com.zhuli.assistant.core.privacy.egress.OutboundAttachment
+import com.zhuli.assistant.core.privacy.egress.PayloadSchema
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
@@ -18,13 +26,17 @@ import java.util.concurrent.TimeUnit
 class OpenAiCompatibleClientTest {
     private lateinit var server: MockWebServer
     private lateinit var client: OpenAiCompatibleClient
+    private val audits = mutableListOf<EgressAuditSummary>()
     private val apiKey = "unit-test-api-key"
 
     @Before
     fun setUp() {
         server = MockWebServer()
         server.start()
-        client = OpenAiCompatibleClient()
+        client = OpenAiCompatibleClient(
+            gateway = EgressGateway(),
+            auditHandler = { audits += it },
+        )
     }
 
     @After
@@ -36,6 +48,11 @@ class OpenAiCompatibleClientTest {
         messages: List<ChatMessage> = listOf(ChatMessage(ChatRole.USER, "你好")),
         tools: List<ToolDefinition> = emptyList(),
         timeoutMillis: Long = 20_000,
+        egress: EgressRequestOptions = EgressRequestOptions(
+            purpose = EgressPurpose.CHAT,
+            consent = EgressConsent(allowedPurposes = setOf(EgressPurpose.CHAT)),
+            dataClass = DataClass.D2_SENSITIVE_PERSONAL,
+        ),
     ) = ChatRequest(
         requestId = "local-req-1",
         providerId = "default",
@@ -44,6 +61,7 @@ class OpenAiCompatibleClientTest {
         messages = messages,
         tools = tools,
         timeoutMillis = timeoutMillis,
+        egress = egress,
     )
 
     private fun jsonResponse(content: String, status: Int = 200) = MockResponse()
@@ -91,6 +109,7 @@ class OpenAiCompatibleClientTest {
         assertThat(body).contains("\"tools\"")
         assertThat(body).contains("\"get_weather\"")
         assertThat(body).contains("\"required\":[\"city\"]")
+        assertThat(audits.last().allowed).isTrue()
     }
 
     @Test
@@ -114,7 +133,8 @@ class OpenAiCompatibleClientTest {
             append(": keepalive\n\n")
             append("data: {\"choices\":[{\"delta\":{\"role\":\"assistant\",\"content\":\"你\"},\"finish_reason\":null}]}\n\n")
             append("data: {\"choices\":[{\"delta\":{\"content\":\"好\"},\"finish_reason\":null}]}\n\n")
-            append("data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_2\",\"type\":\"function\",\"function\":{\"name\":\"remember\",\"arguments\":\"{\\\"text\\\":\"}}]},\"finish_reason\":null}]}\n\n")
+            val toolChunk = """{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_2","type":"function","function":{"name":"remember","arguments":"{\"text\":"}}]},"finish_reason":null}]}"""
+            append("data: " + toolChunk + "\n\n")
             append("data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":9,\"completion_tokens\":3,\"total_tokens\":12}}\n\n")
             append("data: [DONE]\n\n")
         }
@@ -232,9 +252,153 @@ class OpenAiCompatibleClientTest {
         assertThat(request.path).isEqualTo("/v1/models")
         assertThat(request.getHeader("Authorization")).isEqualTo("Bearer $apiKey")
 
+        val audit = audits.last()
+        assertThat(audit.allowed).isTrue()
+        assertThat(audit.purpose).isEqualTo(EgressPurpose.CONNECTION_TEST)
+        assertThat(audit.schema).isEqualTo(PayloadSchema.EMPTY_BODY)
+
         server.enqueue(MockResponse().setResponseCode(401).setBody("denied"))
         val failure = client.testConnection(config, apiKey)
         assertThat(failure).isInstanceOf(ConnectionTestResult.Failure::class.java)
         assertThat((failure as ConnectionTestResult.Failure).error.kind).isEqualTo(ProviderErrorKind.AUTH)
+    }
+
+    // ---- A2：统一出网隐私门 -----------------------------------------------------------
+
+    @Test
+    fun userMessagePhoneNumberIsRedactedBeforeSending() = runBlocking {
+        val phone = "138" + "0013" + "8000"
+        server.enqueue(jsonResponse("好的"))
+        val response = client.complete(
+            request(messages = listOf(ChatMessage(ChatRole.USER, "我的手机号是$phone，请记住"))),
+            apiKey,
+        )
+        assertThat(response.content).isEqualTo("好的")
+
+        val body = server.takeRequest().body.readUtf8()
+        assertThat(body).doesNotContain(phone)
+        assertThat(body).contains("[手机号]")
+
+        val audit = audits.last()
+        assertThat(audit.allowed).isTrue()
+        assertThat(audit.redactedStringFields).isGreaterThan(0)
+        assertThat(audit.toString()).doesNotContain(phone)
+    }
+
+    @Test
+    fun hardRedlineApiKeyBlocksBeforeNetwork() = runBlocking {
+        // 字符串拼接避免 pre-commit 秘密扫描误报；这不是真实密钥。
+        val fakeApiKey = "sk-" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4"
+        val error = runCatching {
+            client.complete(
+                request(messages = listOf(ChatMessage(ChatRole.USER, "帮我保存这个配置 $fakeApiKey"))),
+                apiKey,
+            )
+        }.exceptionOrNull()
+        assertThat(error).isInstanceOf(ProviderException::class.java)
+        val providerError = error as ProviderException
+        assertThat(providerError.kind).isEqualTo(ProviderErrorKind.PRIVACY_BLOCKED)
+        assertThat(providerError.egressBlockReason).isEqualTo("HARD_REDLINE_DETECTED")
+        assertThat(server.requestCount).isEqualTo(0)
+
+        val audit = audits.last()
+        assertThat(audit.allowed).isFalse()
+        assertThat(audit.blockedReason).isEqualTo("HARD_REDLINE_DETECTED")
+        assertThat(audit.toString()).doesNotContain(fakeApiKey)
+    }
+
+    @Test
+    fun unauthorizedPurposeIsBlockedBeforeNetwork() = runBlocking {
+        val error = runCatching {
+            client.complete(
+                request(
+                    egress = EgressRequestOptions(
+                        purpose = EgressPurpose.MEMORY_EXTRACT,
+                        consent = EgressConsent(allowedPurposes = setOf(EgressPurpose.CHAT)),
+                    ),
+                ),
+                apiKey,
+            )
+        }.exceptionOrNull()
+        assertThat((error as ProviderException).kind).isEqualTo(ProviderErrorKind.PRIVACY_BLOCKED)
+        assertThat((error as ProviderException).egressBlockReason).isEqualTo("PURPOSE_NOT_ALLOWED")
+        assertThat(server.requestCount).isEqualTo(0)
+        assertThat(audits.last().blockedReason).isEqualTo("PURPOSE_NOT_ALLOWED")
+    }
+
+    @Test
+    fun binaryAttachmentWithoutConsentIsBlockedAndConsentedPasses() = runBlocking {
+        val attachment = OutboundAttachment(name = "photo.png", mediaType = "image/png", sizeBytes = 12_345)
+
+        val blocked = runCatching {
+            client.complete(
+                request(
+                    egress = EgressRequestOptions(
+                        purpose = EgressPurpose.CHAT,
+                        consent = EgressConsent(allowedPurposes = setOf(EgressPurpose.CHAT)),
+                        attachments = listOf(attachment),
+                    ),
+                ),
+                apiKey,
+            )
+        }.exceptionOrNull()
+        assertThat((blocked as ProviderException).kind).isEqualTo(ProviderErrorKind.PRIVACY_BLOCKED)
+        assertThat((blocked as ProviderException).egressBlockReason).isEqualTo("BINARY_NOT_CONSENTED")
+        assertThat(server.requestCount).isEqualTo(0)
+        assertThat(audits.last().blockedReason).isEqualTo("BINARY_NOT_CONSENTED")
+
+        server.enqueue(jsonResponse("收到"))
+        val allowed = client.complete(
+            request(
+                egress = EgressRequestOptions(
+                    purpose = EgressPurpose.CHAT,
+                    consent = EgressConsent(
+                        allowedPurposes = setOf(EgressPurpose.CHAT),
+                        allowBinaryUpload = true,
+                    ),
+                    attachments = listOf(attachment),
+                ),
+            ),
+            apiKey,
+        )
+        assertThat(allowed.content).isEqualTo("收到")
+        assertThat(server.takeRequest().body.readUtf8()).contains("\"model\":\"example-model\"")
+        val audit = audits.last()
+        assertThat(audit.allowed).isTrue()
+        assertThat(audit.attachmentCount).isEqualTo(1)
+    }
+
+    @Test
+    fun streamPathAlsoGoesThroughGateway() = runBlocking {
+        val phone = "139" + "1234" + "5678"
+        val sse = "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+        server.enqueue(
+            MockResponse().setResponseCode(200).setHeader("Content-Type", "text/event-stream").setBody(sse),
+        )
+        val events = client
+            .stream(request(messages = listOf(ChatMessage(ChatRole.USER, "电话$phone"))), apiKey)
+            .toList()
+        assertThat(events.filterIsInstance<ChatStreamEvent.Completed>().single().finishReason).isEqualTo("stop")
+
+        val body = server.takeRequest().body.readUtf8()
+        assertThat(body).doesNotContain(phone)
+        assertThat(body).contains("[手机号]")
+        assertThat(audits.last().allowed).isTrue()
+    }
+
+    @Test
+    fun defaultEgressWithoutConsentIsFailClosed() = runBlocking {
+        // 旧调用方式（不传 egress）必须被网关阻断，不能绕过。
+        val legacy = ChatRequest(
+            requestId = "legacy-1",
+            providerId = "default",
+            modelId = "example-model",
+            baseUrl = server.url("/v1").toString().trimEnd('/'),
+            messages = listOf(ChatMessage(ChatRole.USER, "你好")),
+        )
+        val error = runCatching { client.complete(legacy, apiKey) }.exceptionOrNull()
+        assertThat((error as ProviderException).kind).isEqualTo(ProviderErrorKind.PRIVACY_BLOCKED)
+        assertThat(server.requestCount).isEqualTo(0)
+        assertThat(audits.last().blockedReason).isEqualTo("CONSENT_MISSING")
     }
 }

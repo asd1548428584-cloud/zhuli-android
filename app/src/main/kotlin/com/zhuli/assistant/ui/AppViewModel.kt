@@ -10,7 +10,11 @@ import com.zhuli.assistant.core.ai.ProviderConfig
 import com.zhuli.assistant.core.data.repository.ProviderSaveResult
 import com.zhuli.assistant.core.data.repository.SettingEntry
 import com.zhuli.assistant.core.data.repository.SettingWriteResult
+import com.zhuli.assistant.core.data.repository.SourceSummary
 import com.zhuli.assistant.core.data.repository.UsageSummary
+import com.zhuli.assistant.core.data.db.DataSourceConfigEntity
+import com.zhuli.assistant.core.data.db.NotificationSourceRuleEntity
+import com.zhuli.assistant.core.data.db.OutboundAuditEntity
 import com.zhuli.assistant.core.model.capability.CapabilityRecord
 import com.zhuli.assistant.core.model.diagnostics.DiagnosticEvent
 import com.zhuli.assistant.core.model.diagnostics.DiagnosticSeverity
@@ -84,6 +88,11 @@ data class AppUiState(
     val providerSavedTick: Int = 0,
     val usage: UsageUi = UsageUi(),
     val chatRevision: Long = 0L,
+    val sourceSummary: SourceSummary = SourceSummary(0, emptyMap(), null),
+    val sourceConfigs: List<DataSourceConfigEntity> = emptyList(),
+    val notificationRules: List<NotificationSourceRuleEntity> = emptyList(),
+    val recentAudits: List<OutboundAuditEntity> = emptyList(),
+    val blockedAuditCount: Int = 0,
 ) {
     val themeValue: String
         get() = settings.firstOrNull { it.definition.id == AppearanceCapabilityProvider.THEME_ID }?.value
@@ -134,6 +143,7 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
                             )
                             bootEventRecorded = true
                         }
+                        handle.dataSourceConfig.ensureDefaults()
                     }
                     refreshSnapshot(handle)
                     _uiState.update { it.copy(booting = false) }
@@ -223,6 +233,50 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
             _uiState.update { it.copy(actionMessage = message) }
             refreshSnapshot(handle)
             if (result is SettingWriteResult.Accepted) container.notifyDataChanged()
+        }
+    }
+
+    fun updateSourceConfig(sourceType: String, enabled: Boolean? = null, allowApi: Boolean? = null, retentionDays: Int? = null) {
+        val handle = readyHandle() ?: return
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                enabled?.let { handle.dataSourceConfig.setEnabled(sourceType, it) }
+                allowApi?.let { handle.dataSourceConfig.setApiAllowed(sourceType, it) }
+                retentionDays?.let { handle.dataSourceConfig.setRetentionDays(sourceType, it) }
+                handle.diagnostics.record(
+                    severity = DiagnosticSeverity.INFO,
+                    category = DiagnosticTokens.Category.SETTINGS,
+                    code = DiagnosticTokens.Code.SETTING_CHANGED,
+                    attributes = mapOf("setting" to "source.$sourceType"),
+                )
+            }
+            refreshSnapshot(handle)
+            container.notifyDataChanged()
+        }
+    }
+
+    fun setNotificationPackageAllowed(packageName: String, appLabel: String?, enabled: Boolean) {
+        val handle = readyHandle() ?: return
+        val clean = packageName.trim()
+        if (!PACKAGE_NAME.matches(clean)) {
+            _uiState.update { it.copy(actionMessage = "包名格式无效") }
+            return
+        }
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                handle.notificationSources.setAllowed(clean, appLabel?.trim()?.takeIf { it.isNotEmpty() }, enabled)
+            }
+            refreshSnapshot(handle)
+            container.notifyDataChanged()
+        }
+    }
+
+    fun deleteSourceRecord(sourceId: String) {
+        val handle = readyHandle() ?: return
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { handle.sources.softDelete(sourceId) }
+            refreshSnapshot(handle)
+            container.notifyDataChanged()
         }
     }
 
@@ -339,6 +393,11 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
             }
             val summary = handle.usage.summary()
             val lastUsage = handle.usage.recent(1).firstOrNull()
+            val sourceSummary = handle.sources.summary()
+            val sourceConfigs = handle.dataSourceConfig.all()
+            val notificationRules = handle.notificationSources.all()
+            val recentAudits = handle.outboundAudit.recent(8)
+            val blockedAudits = handle.outboundAudit.blockedCount()
             val provider = if (active == null) {
                 ProviderUi()
             } else {
@@ -372,6 +431,11 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
                     monthlyLimitMicros = entries.firstOrNull { it.definition.id == AiCapabilityProvider.MONTHLY_LIMIT_ID }
                         ?.value?.toLongOrNull() ?: 0L,
                 ),
+                sourceSummary = sourceSummary,
+                sourceConfigs = sourceConfigs,
+                notificationRules = notificationRules,
+                recentAudits = recentAudits,
+                blockedAuditCount = blockedAudits,
             )
         }
         _uiState.update {
@@ -383,6 +447,11 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
                 recentDiagnostics = snapshot.recentDiagnostics,
                 provider = snapshot.provider,
                 usage = snapshot.usage,
+                sourceSummary = snapshot.sourceSummary,
+                sourceConfigs = snapshot.sourceConfigs,
+                notificationRules = snapshot.notificationRules,
+                recentAudits = snapshot.recentAudits,
+                blockedAuditCount = snapshot.blockedAuditCount,
             )
         }
     }
@@ -394,10 +463,16 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
         val recentDiagnostics: List<DiagnosticEvent>,
         val provider: ProviderUi,
         val usage: UsageUi,
+        val sourceSummary: SourceSummary,
+        val sourceConfigs: List<DataSourceConfigEntity>,
+        val notificationRules: List<NotificationSourceRuleEntity>,
+        val recentAudits: List<OutboundAuditEntity>,
+        val blockedAuditCount: Int,
     )
 
     companion object {
         private const val MICROS_PER_YUAN: Long = 1_000_000L
+        private val PACKAGE_NAME = Regex("^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+$")
 
         /** "元 / 百万 token" → "微元 / 百万 token"。null 表示格式非法。 */
         fun parseYuanPerMillionToMicros(text: String): Long? {

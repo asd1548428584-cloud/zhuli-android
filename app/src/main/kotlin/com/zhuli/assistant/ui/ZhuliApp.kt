@@ -23,6 +23,7 @@ import com.zhuli.assistant.ui.screens.ChatScreen
 import com.zhuli.assistant.ui.screens.MemoryScreen
 import com.zhuli.assistant.ui.screens.SettingsScreen
 import com.zhuli.assistant.ui.screens.WorkbenchScreen
+import com.zhuli.assistant.ui.AgentUiState
 
 enum class MainTab(val label: String, val glyph: String) {
     CHAT("聊天", "聊"),
@@ -36,14 +37,35 @@ enum class MainTab(val label: String, val glyph: String) {
 fun ZhuliApp(
     state: AppUiState,
     chatState: ChatUiState,
+    memoryState: MemoryUiState,
     onWriteProbe: () -> Unit,
+    agentState: AgentUiState = AgentUiState(),
+    onAgentGoalChange: (String) -> Unit = {},
+    onAgentPlan: () -> Unit = {},
+    onAgentExecute: (String) -> Unit = {},
+    onAgentApprove: (String) -> Unit = {},
+    onAgentDeny: (String) -> Unit = {},
+    onAgentCancel: (String) -> Unit = {},
+    onAgentRefresh: () -> Unit = {},
+    onAgentClearMessage: () -> Unit = {},
     onSettingChanged: (String, String) -> Unit,
     onSettingReset: (String) -> Unit,
     onSaveProvider: (ProviderForm) -> Unit,
     onTestProvider: () -> Unit,
+    onUpdateSource: (String, Boolean?, Boolean?, Int?) -> Unit,
+    onSetNotificationAllowed: (String, String?, Boolean) -> Unit,
     onChatDraftChange: (String) -> Unit,
     onChatSend: () -> Unit,
     onChatCancel: () -> Unit,
+    onMemoryQueryChange: (String) -> Unit,
+    onMemorySearch: () -> Unit,
+    onMemoryExtractLatest: () -> Unit,
+    onMemoryRebuildEmbeddings: () -> Unit,
+    onMemoryAcceptCandidate: (String) -> Unit,
+    onMemoryRejectCandidate: (String) -> Unit,
+    onMemoryCorrectFact: (String, String) -> Unit,
+    onMemoryDeleteFact: (String) -> Unit,
+    onMemoryClearMessage: () -> Unit,
 ) {
     var selectedTabName by rememberSaveable { mutableStateOf(MainTab.CHAT.name) }
     val selectedTab = MainTab.valueOf(selectedTabName)
@@ -89,14 +111,39 @@ fun ZhuliApp(
                     onSend = onChatSend,
                     onCancel = onChatCancel,
                 )
-                MainTab.WORKBENCH -> WorkbenchScreen(state = state, onWriteProbe = onWriteProbe)
-                MainTab.MEMORY -> MemoryScreen()
+                MainTab.WORKBENCH -> WorkbenchScreen(
+                    state = state,
+                    onWriteProbe = onWriteProbe,
+                    agentState = agentState,
+                    onGoalChange = onAgentGoalChange,
+                    onPlan = onAgentPlan,
+                    onExecute = onAgentExecute,
+                    onApprove = onAgentApprove,
+                    onDeny = onAgentDeny,
+                    onCancel = onAgentCancel,
+                    onRefresh = onAgentRefresh,
+                    onClearMessage = onAgentClearMessage,
+                )
+                MainTab.MEMORY -> MemoryScreen(
+                    state = memoryState,
+                    onQueryChange = onMemoryQueryChange,
+                    onSearch = onMemorySearch,
+                    onExtractLatest = onMemoryExtractLatest,
+                    onRebuildEmbeddings = onMemoryRebuildEmbeddings,
+                    onAcceptCandidate = onMemoryAcceptCandidate,
+                    onRejectCandidate = onMemoryRejectCandidate,
+                    onCorrectFact = onMemoryCorrectFact,
+                    onDeleteFact = onMemoryDeleteFact,
+                    onClearMessage = onMemoryClearMessage,
+                )
                 MainTab.SETTINGS -> SettingsScreen(
                     state = state,
                     onSettingChanged = onSettingChanged,
                     onSettingReset = onSettingReset,
                     onSaveProvider = onSaveProvider,
                     onTestProvider = onTestProvider,
+                    onUpdateSource = onUpdateSource,
+                    onSetNotificationAllowed = onSetNotificationAllowed,
                 )
             }
         }

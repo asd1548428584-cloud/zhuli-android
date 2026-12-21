@@ -11,10 +11,10 @@ android {
         applicationId = "com.zhuli.assistant"
         minSdk = 28
         targetSdk = 37
-        versionCode = 2
-        versionName = "0.1.0-a1"
+    versionCode = 3
+    versionName = "1.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        buildConfigField("String", "BUILD_STAGE", "\"A1\"")
+    buildConfigField("String", "BUILD_STAGE", "\"1.0\"")
     }
 
     buildTypes {
@@ -51,7 +51,12 @@ dependencies {
     implementation(project(":core:model"))
     implementation(project(":core:privacy"))
     implementation(project(":core:ai"))
+    implementation(project(":core:memory"))
+    implementation(project(":core:agent"))
+    implementation(project(":core:backup"))
+    implementation(project(":core:brief"))
     implementation(project(":core:data"))
+    implementation(project(":platform:capture"))
 
     val composeBom = platform(libs.androidx.compose.bom)
     implementation(composeBom)
@@ -63,6 +68,8 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.androidx.work.ktx)
+    implementation(libs.kotlinx.serialization.json)
 
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.tooling.preview)

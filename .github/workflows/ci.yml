@@ -45,9 +45,16 @@ jobs:
             :core:model:test \
             :core:privacy:test \
             :core:ai:test \
+            :core:memory:test \
+            :core:agent:test \
+            :core:brief:test \
+            :core:backup:test \
+            :platform:capture:testDebugUnitTest \
             :app:testDebugUnitTest \
             :app:lintDebug \
-            :app:assembleDebug
+            :app:assembleDebug \
+            :core:data:assembleDebugAndroidTest \
+            :app:assembleDebugAndroidTest
 
       - name: APK 16 KB static gate
         run: |
@@ -61,7 +68,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: a0-reports
+          name: zhuli-reports
           path: |
             **/build/reports/tests/**
             **/build/test-results/**

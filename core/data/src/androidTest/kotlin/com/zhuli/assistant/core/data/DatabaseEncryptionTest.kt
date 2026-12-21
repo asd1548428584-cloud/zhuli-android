@@ -192,7 +192,7 @@ class DatabaseEncryptionTest {
 
         val migrated = ZhuliDatabaseFactory.create(context, passphrase, dbName)
         val version = migrated.openHelper.writableDatabase.version
-        assertThat(version).isEqualTo(3)
+        assertThat(version).isEqualTo(5)
         val rows = runBlocking { migrated.diagnosticsDao().recent(10) }
         assertThat(rows.map { it.code }).containsExactly("LEGACY_ROW")
         runBlocking {
@@ -211,6 +211,165 @@ class DatabaseEncryptionTest {
                 ),
             )
             assertThat(migrated.providerDao().get("default")?.displayName).isEqualTo("migrated")
+            migrated.sourceDao().upsert(
+                com.zhuli.assistant.core.data.db.SourceRecordEntity(
+                    id = "migrated-source",
+                    sourceType = "SHARE",
+                    sourceRef = "test",
+                    sourceKey = "share:migrated",
+                    capturedAt = 1L,
+                    contentType = "TEXT",
+                    contentText = "合成迁移测试文本",
+                    contentHash = "hash",
+                    originPackage = null,
+                    title = null,
+                    privacyLevel = "D2",
+                    retentionPolicy = "DEFAULT",
+                    metadataJson = null,
+                    deletedAt = null,
+                    createdAt = 1L,
+                ),
+            )
+            assertThat(migrated.sourceDao().get("migrated-source")?.contentText).isEqualTo("合成迁移测试文本")
+            migrated.outboundAuditDao().insert(
+                com.zhuli.assistant.core.data.db.OutboundAuditEntity(
+                    requestId = "r",
+                    providerId = "default",
+                    modelId = "m",
+                    purpose = "CHAT",
+                    dataClass = "D2_SENSITIVE_PERSONAL",
+                    schema = "OPENAI_CHAT_COMPLETIONS",
+                    sourceIds = null,
+                    scannedStringFields = 1,
+                    redactedStringFields = 0,
+                    scannedBytes = 10,
+                    attachmentCount = 0,
+                    allowed = true,
+                    blockedReason = null,
+                    recordedAt = 1L,
+                ),
+            )
+            assertThat(migrated.outboundAuditDao().count()).isEqualTo(1)
+
+            // v5 新表迁移后可写：记忆 / Agent / 后台 / 技能版本 / 经验。
+            migrated.memoryFactDao().upsert(
+                com.zhuli.assistant.core.data.db.MemoryFactEntity(
+                    id = "migrated-fact",
+                    memoryType = "FACT",
+                    subjectEntityId = null,
+                    subjectName = "用户",
+                    predicate = "prefers",
+                    qualifier = null,
+                    value = "dark-mode",
+                    scope = "GLOBAL",
+                    scopeRef = null,
+                    status = "ACTIVE",
+                    confidence = 0.9,
+                    basis = "USER_EXPLICIT",
+                    validFrom = null,
+                    validUntil = null,
+                    observedAt = 1L,
+                    updatedAt = 1L,
+                    revision = 1,
+                    sourceId = null,
+                    tombstoneAt = null,
+                    tombstoneReason = null,
+                ),
+            )
+            assertThat(migrated.memoryFactDao().get("migrated-fact")?.value).isEqualTo("dark-mode")
+
+            migrated.agentTaskDao().upsert(
+                com.zhuli.assistant.core.data.db.AgentTaskEntity(
+                    id = "migrated-task",
+                    goal = "示例任务",
+                    status = "CREATED",
+                    providerId = "default",
+                    modelId = "m",
+                    planVersion = null,
+                    modelCallCount = 0,
+                    toolCallCount = 0,
+                    maxModelCalls = 30,
+                    maxToolCalls = 50,
+                    lastErrorCode = null,
+                    parentTaskId = null,
+                    createdAt = 1L,
+                    updatedAt = 1L,
+                    finishedAt = null,
+                ),
+            )
+            assertThat(migrated.agentTaskDao().get("migrated-task")?.goal).isEqualTo("示例任务")
+
+            migrated.backgroundJobDao().upsert(
+                com.zhuli.assistant.core.data.db.BackgroundJobEntity(
+                    id = "migrated-job",
+                    jobType = "BATCH_ANALYZE",
+                    scopeId = null,
+                    sourceRange = null,
+                    status = "PENDING",
+                    priority = 0,
+                    createdAt = 1L,
+                    notBefore = 1L,
+                    lastAttemptAt = null,
+                    attemptCount = 0,
+                    maxAttempts = 3,
+                    leaseOwner = null,
+                    leaseExpiresAt = null,
+                    progressCurrent = 0,
+                    progressTotal = 0,
+                    nextCursor = null,
+                    lastErrorCode = null,
+                    lastErrorAt = null,
+                    finishedAt = null,
+                    estimatedTokens = null,
+                    estimatedCostMicros = null,
+                    budgetPeriod = null,
+                    dedupeKey = null,
+                    payloadJson = null,
+                    pausedReason = null,
+                ),
+            )
+            assertThat(migrated.backgroundJobDao().get("migrated-job")?.status).isEqualTo("PENDING")
+
+            migrated.skillRevisionDao().insert(
+                com.zhuli.assistant.core.data.db.SkillRevisionEntity(
+                    id = 0L,
+                    skillId = "migrated-skill",
+                    version = "1.0.0",
+                    dslJson = "{}",
+                    state = "DRAFT",
+                    createdBy = "test",
+                    approvedBy = null,
+                    createdAt = 1L,
+                    approvedAt = null,
+                    testReportJson = null,
+                    changeReason = null,
+                ),
+            )
+            assertThat(migrated.skillRevisionDao().get("migrated-skill", "1.0.0")?.dslJson).isEqualTo("{}")
+
+            migrated.learnedExperienceDao().upsert(
+                com.zhuli.assistant.core.data.db.LearnedExperienceEntity(
+                    id = "migrated-exp",
+                    kind = "EXPERIENCE",
+                    title = "示例经验",
+                    content = "做 X 时先 Y",
+                    aliasesJson = null,
+                    scope = "GLOBAL",
+                    confidence = 0.8,
+                    status = "ACTIVE",
+                    sourceEvidenceJson = null,
+                    useCount = 0,
+                    successCount = 0,
+                    failureCount = 0,
+                    lastUsedAt = null,
+                    pinned = false,
+                    createdAt = 1L,
+                    updatedAt = 1L,
+                    version = 1,
+                    previousVersionId = null,
+                ),
+            )
+            assertThat(migrated.learnedExperienceDao().get("migrated-exp")?.title).isEqualTo("示例经验")
         }
         migrated.close()
         assertThat(ZhuliDatabaseFactory.looksLikePlaintextSqlite(context, dbName)).isFalse()

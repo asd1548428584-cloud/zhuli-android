@@ -179,9 +179,12 @@ fun BudgetSettingsCard(
 ) {
     val perTaskValue = state.settings.firstOrNull { it.definition.id == AiCapabilityProvider.PER_TASK_MAX_CALLS_ID }
         ?.value ?: AiCapabilityProvider.DEFAULT_PER_TASK_MAX_CALLS.toString()
+    val embeddingValue = state.settings.firstOrNull { it.definition.id == AiCapabilityProvider.EMBEDDING_MODEL_ID }
+        ?.value ?: ""
     var dailyYuan by remember { mutableStateOf(AppViewModel.microsToYuanText(state.usage.dailyLimitMicros)) }
     var monthlyYuan by remember { mutableStateOf(AppViewModel.microsToYuanText(state.usage.monthlyLimitMicros)) }
     var perTask by remember { mutableStateOf(perTaskValue) }
+    var embeddingModel by remember { mutableStateOf(embeddingValue) }
     var localMessage by remember { mutableStateOf("") }
 
     LaunchedEffect(state.usage.dailyLimitMicros) {
@@ -191,6 +194,7 @@ fun BudgetSettingsCard(
         monthlyYuan = AppViewModel.microsToYuanText(state.usage.monthlyLimitMicros)
     }
     LaunchedEffect(perTaskValue) { perTask = perTaskValue }
+    LaunchedEffect(embeddingValue) { embeddingModel = embeddingValue }
 
     Card(modifier = Modifier.fillMaxWidth().testTag("budget_settings")) {
         Column(modifier = Modifier.padding(16.dp)) {
@@ -229,6 +233,14 @@ fun BudgetSettingsCard(
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 modifier = Modifier.fillMaxWidth().testTag("budget_per_task_input"),
             )
+            Spacer(Modifier.height(6.dp))
+            OutlinedTextField(
+                value = embeddingModel,
+                onValueChange = { embeddingModel = it },
+                label = { Text("Embedding 模型 ID（留空使用当前 Provider 模型）") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag("embedding_model_input"),
+            )
             Spacer(Modifier.height(8.dp))
             Button(
                 onClick = {
@@ -244,6 +256,7 @@ fun BudgetSettingsCard(
                         onSettingChanged(AiCapabilityProvider.DAILY_LIMIT_ID, daily.toString())
                         onSettingChanged(AiCapabilityProvider.MONTHLY_LIMIT_ID, monthly.toString())
                         onSettingChanged(AiCapabilityProvider.PER_TASK_MAX_CALLS_ID, calls.toString())
+                        onSettingChanged(AiCapabilityProvider.EMBEDDING_MODEL_ID, embeddingModel.trim())
                     }
                 },
                 modifier = Modifier.testTag("budget_save"),

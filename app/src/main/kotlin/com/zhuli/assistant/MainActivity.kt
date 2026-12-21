@@ -14,6 +14,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.zhuli.assistant.ui.AppViewModel
 import com.zhuli.assistant.ui.ChatViewModel
+import com.zhuli.assistant.ui.MemoryViewModel
+import com.zhuli.assistant.ui.AgentViewModel
 import com.zhuli.assistant.ui.ZhuliApp
 import com.zhuli.assistant.ui.theme.ZhuliTheme
 
@@ -27,6 +29,10 @@ class MainActivity : ComponentActivity() {
             val state by viewModel.uiState.collectAsStateWithLifecycle()
             val chatViewModel: ChatViewModel = viewModel { ChatViewModel(container) }
             val chatState by chatViewModel.uiState.collectAsStateWithLifecycle()
+            val memoryViewModel: MemoryViewModel = viewModel { MemoryViewModel(container) }
+            val memoryState by memoryViewModel.uiState.collectAsStateWithLifecycle()
+            val agentViewModel: AgentViewModel = viewModel { AgentViewModel(container, application) }
+            val agentState by agentViewModel.uiState.collectAsStateWithLifecycle()
             val systemDark = isSystemInDarkTheme()
             val darkTheme = when (state.themeValue) {
                 "LIGHT" -> false
@@ -38,15 +44,36 @@ class MainActivity : ComponentActivity() {
                     ZhuliApp(
                         state = state,
                         chatState = chatState,
+                        memoryState = memoryState,
                         onWriteProbe = viewModel::writeProbe,
                         onSettingChanged = viewModel::setSetting,
                         onSettingReset = viewModel::resetSetting,
                         onSaveProvider = viewModel::saveProvider,
                         onTestProvider = viewModel::testProvider,
+                        onUpdateSource = viewModel::updateSourceConfig,
+                        onSetNotificationAllowed = viewModel::setNotificationPackageAllowed,
                         onChatDraftChange = chatViewModel::updateDraft,
                         onChatSend = chatViewModel::sendDraft,
                         onChatCancel = chatViewModel::cancel,
-                    )
+                        onMemoryQueryChange = memoryViewModel::updateQuery,
+                        onMemorySearch = memoryViewModel::search,
+                        onMemoryExtractLatest = memoryViewModel::extractLatest,
+                        onMemoryRebuildEmbeddings = memoryViewModel::rebuildEmbeddings,
+                        onMemoryAcceptCandidate = memoryViewModel::acceptCandidate,
+                        onMemoryRejectCandidate = memoryViewModel::rejectCandidate,
+                        onMemoryCorrectFact = memoryViewModel::correctFact,
+                        onMemoryDeleteFact = memoryViewModel::deleteFact,
+                    onMemoryClearMessage = memoryViewModel::clearMessage,
+                    agentState = agentState,
+                    onAgentGoalChange = agentViewModel::updateGoal,
+                    onAgentPlan = agentViewModel::plan,
+                    onAgentExecute = agentViewModel::execute,
+                    onAgentApprove = agentViewModel::approve,
+                    onAgentDeny = agentViewModel::deny,
+                    onAgentCancel = agentViewModel::cancel,
+                    onAgentRefresh = agentViewModel::refresh,
+                    onAgentClearMessage = agentViewModel::clearMessage,
+                )
                 }
             }
         }

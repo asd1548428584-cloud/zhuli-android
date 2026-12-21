@@ -1,0 +1,167 @@
+package com.zhuli.assistant.agent.tools
+
+import android.Manifest
+import android.content.ContentUris
+import android.content.ContentValues
+import android.content.Context
+import android.content.pm.PackageManager
+import android.provider.CalendarContract
+import androidx.core.content.ContextCompat
+import com.zhuli.assistant.agent.AgentTool
+import com.zhuli.assistant.agent.AgentToolIds
+import com.zhuli.assistant.agent.AgentToolResult
+import com.zhuli.assistant.agent.descriptorCreateCalendarEvent
+import com.zhuli.assistant.agent.descriptorDeleteCalendarEvent
+import com.zhuli.assistant.agent.descriptorListCalendar
+import com.zhuli.assistant.core.agent.ToolDescriptor
+import com.zhuli.assistant.platform.capture.CalendarEvent
+import com.zhuli.assistant.platform.capture.CalendarReader
+import java.util.Date
+import java.text.SimpleDateFormat
+import java.util.Locale
+
+/** R0 list_calendar：只读读取未来日历（权限不足返回固定码，不猜内容）。 */
+class ListCalendarTool(
+    private val context: Context,
+    private val reader: CalendarReader = CalendarReader(context),
+    override val descriptor: ToolDescriptor = descriptorListCalendar(),
+) : AgentTool {
+    override suspend fun execute(args: Map<String, String>): AgentToolResult {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALENDAR) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return AgentToolResult(
+                ok = false,
+                summary = "未授予日历读取权限，无法读取日程",
+                code = "PERMISSION_DENIED:READ_CALENDAR",
+            )
+        }
+        return try {
+            val days = args["days"]?.trim()?.toIntOrNull()?.coerceIn(1, 90) ?: DEFAULT_DAYS
+            val events = reader.readUpcoming(daysAhead = days, limit = MAX_ITEMS)
+            if (events.isEmpty()) {
+                AgentToolResult(ok = true, summary = "未来 $days 天没有日程")
+            } else {
+                val lines = events.map { format(it) }
+                AgentToolResult(ok = true, summary = "未来 $days 天有 ${events.size} 个日程：" + lines.joinToString("\n"))
+            }
+        } catch (_: Exception) {
+            AgentToolResult(ok = false, summary = "读取日历失败", code = "CALENDAR_READ_FAILED")
+        }
+    }
+
+    private fun format(event: CalendarEvent): String {
+        val start = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(event.startMillis))
+        val end = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(event.endMillis))
+        return "- ${event.title ?: "（无标题）"}（$start–$end）"
+    }
+
+    companion object {
+        const val DEFAULT_DAYS: Int = 7
+        const val MAX_ITEMS: Int = 10
+    }
+}
+
+/** R2 create_calendar_event：写 CalendarContract.Events（需 WRITE_CALENDAR + 逐次审批）。 */
+class CreateCalendarEventTool(
+    private val context: Context,
+    override val descriptor: ToolDescriptor = descriptorCreateCalendarEvent(),
+) : AgentTool {
+    override suspend fun execute(args: Map<String, String>): AgentToolResult {
+        if (!hasWriteCalendarPermission()) {
+            return AgentToolResult(
+                ok = false,
+                summary = "未授予日历写入权限，无法创建事件",
+                code = "PERMISSION_DENIED:WRITE_CALENDAR",
+            )
+        }
+        val title = args["title"]?.trim().orEmpty()
+        val begin = args["beginEpochMillis"]?.trim()?.toLongOrNull()
+        val end = args["endEpochMillis"]?.trim()?.toLongOrNull()
+        val description = args["description"]?.takeIf { it.isNotBlank() }
+        if (title.isEmpty() || begin == null || begin <= 0L || end == null || end <= 0L) {
+            return AgentToolResult(ok = false, summary = "事件参数无效（title/beginEpochMillis/endEpochMillis 必填）", code = "INVALID_EVENT_ARGS")
+        }
+        if (end < begin) {
+            return AgentToolResult(ok = false, summary = "结束时间不能早于开始时间", code = "INVALID_EVENT_RANGE")
+        }
+        return try {
+            val calendarId = pickCalendarId()
+                ?: return AgentToolResult(ok = false, summary = "没有可用的日历账户", code = "NO_CALENDAR_ACCOUNT")
+            val values = ContentValues().apply {
+                put(CalendarContract.Events.CALENDAR_ID, calendarId)
+                put(CalendarContract.Events.TITLE, title)
+                put(CalendarContract.Events.DESCRIPTION, description)
+                put(CalendarContract.Events.DTSTART, begin)
+                put(CalendarContract.Events.DTEND, end)
+                put(CalendarContract.Events.EVENT_TIMEZONE, java.util.TimeZone.getDefault().id)
+                put(CalendarContract.Events.STATUS, CalendarContract.Events.STATUS_CONFIRMED)
+            }
+            val uri = context.contentResolver.insert(CalendarContract.Events.CONTENT_URI, values)
+                ?: return AgentToolResult(ok = false, summary = "日历写入失败", code = "CALENDAR_INSERT_FAILED")
+            val eventId = ContentUris.parseId(uri)
+            AgentToolResult(
+                ok = true,
+                summary = "已创建日历事件「$title」",
+                externalReference = eventId.toString(),
+            )
+        } catch (_: Exception) {
+            AgentToolResult(ok = false, summary = "日历写入失败（可能需要 WRITE_CALENDAR 权限）", code = "CALENDAR_INSERT_FAILED")
+        }
+    }
+
+    /** 选第一个非本地/设备占位的日历；失败返回 null。 */
+    private fun pickCalendarId(): Long? = try {
+        val uri = CalendarContract.Calendars.CONTENT_URI
+        val projection = arrayOf(CalendarContract.Calendars._ID, CalendarContract.Calendars.ACCOUNT_NAME)
+        context.contentResolver.query(uri, projection, null, null, null)?.use { cursor ->
+            val idIndex = cursor.getColumnIndex(CalendarContract.Calendars._ID)
+            while (cursor.moveToNext()) {
+                val id = cursor.getLong(idIndex)
+                return@use id
+            }
+        }
+        null
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun hasWriteCalendarPermission(): Boolean =
+        ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_CALENDAR) ==
+            PackageManager.PERMISSION_GRANTED
+}
+
+/** R2 delete_calendar_event：按事件 id 删除（需 WRITE_CALENDAR + 逐次审批）。 */
+class DeleteCalendarEventTool(
+    private val context: Context,
+    override val descriptor: ToolDescriptor = descriptorDeleteCalendarEvent(),
+) : AgentTool {
+    override suspend fun execute(args: Map<String, String>): AgentToolResult {
+        if (!hasWriteCalendarPermission()) {
+            return AgentToolResult(
+                ok = false,
+                summary = "未授予日历写入权限，无法删除事件",
+                code = "PERMISSION_DENIED:WRITE_CALENDAR",
+            )
+        }
+        val eventId = args["eventId"]?.trim()?.toLongOrNull()
+        if (eventId == null || eventId <= 0L) {
+            return AgentToolResult(ok = false, summary = "事件 id 无效", code = "INVALID_EVENT_ID")
+        }
+        return try {
+            val uri = ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, eventId)
+            val deleted = context.contentResolver.delete(uri, null, null)
+            if (deleted > 0) {
+                AgentToolResult(ok = true, summary = "已删除日历事件 #$eventId")
+            } else {
+                AgentToolResult(ok = false, summary = "事件不存在或已被删除", code = "EVENT_NOT_FOUND")
+            }
+        } catch (_: Exception) {
+            AgentToolResult(ok = false, summary = "删除日历事件失败", code = "CALENDAR_DELETE_FAILED")
+        }
+    }
+
+    private fun hasWriteCalendarPermission(): Boolean =
+        ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_CALENDAR) ==
+            PackageManager.PERMISSION_GRANTED
+}

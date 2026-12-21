@@ -14,6 +14,7 @@ coroutines = "1.10.2"
 junit = "4.13.2"
 truth = "1.4.5"
 room = "2.8.5"
+work = "2.12.0"
 androidxSqlite = "2.7.1"
 sqlcipher = "4.22.0"
 robolectric = "4.18.1"
@@ -51,6 +52,7 @@ androidx-room-ktx = { module = "androidx.room:room-ktx", version.ref = "room" }
 androidx-room-compiler = { module = "androidx.room:room-compiler", version.ref = "room" }
 androidx-room-testing = { module = "androidx.room:room-testing", version.ref = "room" }
 androidx-sqlite = { module = "androidx.sqlite:sqlite", version.ref = "androidxSqlite" }
+androidx-work-ktx = { module = "androidx.work:work-runtime-ktx", version.ref = "work" }
 sqlcipher-android = { module = "net.zetetic:sqlcipher-android", version.ref = "sqlcipher" }
 
 [plugins]

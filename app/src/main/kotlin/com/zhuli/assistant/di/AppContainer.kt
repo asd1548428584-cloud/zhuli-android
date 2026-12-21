@@ -18,10 +18,31 @@ import com.zhuli.assistant.core.model.capability.CapabilityRecord
 import com.zhuli.assistant.core.model.capability.CapabilityRegistry
 import com.zhuli.assistant.core.model.secret.SecretStore
 import com.zhuli.assistant.core.model.settings.SettingsRegistry
+import com.zhuli.assistant.core.privacy.egress.EgressAuditSummary
+import com.zhuli.assistant.core.privacy.egress.EgressGateway
+import com.zhuli.assistant.core.data.repository.DataSourceConfigRepository
+import com.zhuli.assistant.core.data.repository.NotificationSourceRepository
+import com.zhuli.assistant.core.data.repository.OutboundAuditRepository
+import com.zhuli.assistant.core.data.repository.SourceRepository
+import com.zhuli.assistant.platform.capture.CaptureRuntime
+import com.zhuli.assistant.platform.capture.CaptureSink
+import com.zhuli.assistant.platform.capture.CaptureSourceType
+import com.zhuli.assistant.platform.capture.CapturedSource
+import com.zhuli.assistant.platform.capture.DefaultPackageAllowlist
+import com.zhuli.assistant.background.BackgroundRuntime
+import com.zhuli.assistant.background.BackgroundScheduler
+import com.zhuli.assistant.core.data.repository.BackgroundJobInput
+import com.zhuli.assistant.core.data.repository.BackgroundJobRepository
+import com.zhuli.assistant.core.data.repository.JobType
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.util.concurrent.ConcurrentLinkedQueue
 
 /**
  * 手工依赖容器（A0 不引入 DI 框架）。持有唯一的数据库、设置注册表与能力注册表；
@@ -33,7 +54,64 @@ class AppContainer(context: Context) {
     val settingsRegistry: SettingsRegistry = SettingsRegistry()
     val capabilityRegistry: CapabilityRegistry = CapabilityRegistry()
     val secretStore: SecretStore = KeystoreSecretStore(appContext)
-    val chatClient: ChatModelClient = OpenAiCompatibleClient()
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val pendingAudits = ConcurrentLinkedQueue<EgressAuditSummary>()
+    @Volatile
+    private var outboundAuditRepository: OutboundAuditRepository? = null
+    @Volatile
+    private var enabledCaptureTypes: Set<String> = emptySet()
+    @Volatile
+    private var allowedNotificationPackages: Set<String> = emptySet()
+
+    private val captureSink = object : CaptureSink {
+        override suspend fun submit(capture: CapturedSource): Boolean {
+            val ready = (bootstrap() as? BootOutcome.Ready)?.handle ?: return false
+            val id = ready.sources.submit(
+                com.zhuli.assistant.core.data.repository.SourceInput(
+                    sourceType = capture.sourceType.name,
+                    sourceRef = capture.sourceRef,
+                    sourceKey = capture.sourceKey ?: "${capture.sourceType.name}:${capture.sourceRef}",
+                    capturedAt = capture.capturedAt,
+                    contentType = capture.contentType,
+                    contentText = capture.contentText,
+                    originPackage = capture.originPackage,
+                    title = capture.title,
+                    privacyLevel = capture.privacyLevel,
+                    retentionPolicy = "DEFAULT",
+                    metadataJson = capture.metadata.entries
+                        .joinToString(";") { "${it.key}=${it.value}" }
+                        .take(4000)
+                        .takeIf { it.isNotEmpty() },
+                ),
+            )
+            if (id != null) {
+                notifyDataChanged()
+                appScope.launch {
+                    try {
+                        BackgroundJobRepository(ready.database.backgroundJobDao()).enqueue(
+                            BackgroundJobInput(
+                                jobType = JobType.BATCH_ANALYZE,
+                                notBefore = System.currentTimeMillis(),
+                                dedupeKey = "extract:$id",
+                                payloadJson = id,
+                            ),
+                        )
+                        BackgroundScheduler.scheduleImmediate(appContext)
+                    } catch (_: Exception) {
+                        // 入队失败不丢来源；下一次批量扫描/重试可再处理。
+                    }
+                }
+                BackgroundScheduler.scheduleImmediate(appContext)
+            }
+            return id != null
+        }
+    }
+
+    /** 唯一模型客户端；所有出网经 EgressGateway，阻断/脱敏结果由 auditHandler 写无正文审计。 */
+    val chatClient: ChatModelClient = OpenAiCompatibleClient(
+        gateway = EgressGateway(),
+        auditHandler = { summary -> recordAudit(summary) },
+    )
     private val passphraseStore = DatabasePassphraseStore(appContext)
     private val capabilityHost = AppCapabilityHost(settingsRegistry)
 
@@ -46,6 +124,56 @@ class AppContainer(context: Context) {
 
     fun notifyDataChanged() {
         _revision.update { it + 1 }
+        refreshCapturePolicy()
+    }
+
+    /** 由 Application 在容器创建后调用一次；未安装时采集适配器安全 no-op。 */
+    fun installCaptureRuntime() {
+        CaptureRuntime.install(
+            sink = captureSink,
+            sourceEnabled = { type -> type.name in enabledCaptureTypes },
+            packageAllowed = { pkg -> pkg in allowedNotificationPackages },
+            onBoot = {
+                appScope.launch { refreshCapturePolicyInternal() }
+                BackgroundScheduler.scheduleImmediate(appContext)
+            },
+        )
+    }
+
+    private fun refreshCapturePolicy() {
+        val ready = (current() as? BootOutcome.Ready)?.handle ?: return
+        appScope.launch {
+            try {
+                enabledCaptureTypes = ready.dataSourceConfig.all()
+                    .filter { it.enabled }
+                    .map { it.sourceType }
+                    .toSet()
+                val rules = ready.notificationSources.all()
+                allowedNotificationPackages = if (rules.isEmpty()) {
+                    // 默认保守白名单；用户一旦保存过规则，就以规则表为准（可全部关闭）。
+                    DefaultPackageAllowlist.DEFAULT_PACKAGES
+                } else {
+                    rules.filter { it.enabled }.map { it.packageName }.toSet()
+                }
+            } catch (_: Exception) {
+                // 保留上一次策略；采集层本身 fail-closed。
+            }
+        }
+    }
+
+    private suspend fun refreshCapturePolicyInternal() {
+        val ready = (current() as? BootOutcome.Ready)?.handle ?: return
+        try {
+            enabledCaptureTypes = ready.dataSourceConfig.all().filter { it.enabled }.map { it.sourceType }.toSet()
+            val rules = ready.notificationSources.all()
+            allowedNotificationPackages = if (rules.isEmpty()) {
+                DefaultPackageAllowlist.DEFAULT_PACKAGES
+            } else {
+                rules.filter { it.enabled }.map { it.packageName }.toSet()
+            }
+        } catch (_: Exception) {
+            // 保持 fail-closed 默认值。
+        }
     }
 
     init {
@@ -67,6 +195,10 @@ class AppContainer(context: Context) {
         val providers: ProviderRepository,
         val usage: UsageRepository,
         val conversations: ConversationRepository,
+        val sources: SourceRepository,
+        val dataSourceConfig: DataSourceConfigRepository,
+        val notificationSources: NotificationSourceRepository,
+        val outboundAudit: OutboundAuditRepository,
     )
 
     fun current(): BootOutcome? = bootOutcome
@@ -110,19 +242,38 @@ class AppContainer(context: Context) {
             val providers = ProviderRepository(database.providerDao(), secretStore)
             val usage = UsageRepository(database.apiUsageDao())
             val conversations = ConversationRepository(database.conversationDao())
+            val sources = SourceRepository(database.sourceDao())
+            val dataSourceConfig = DataSourceConfigRepository(database.dataSourceConfigDao())
+            val notificationSources = NotificationSourceRepository(database.notificationSourceRuleDao())
+            val outboundAudit = OutboundAuditRepository(database.outboundAuditDao())
+            outboundAuditRepository = outboundAudit
+            appScope.launch {
+                dataSourceConfig.ensureDefaults()
+                while (true) {
+                    val next = pendingAudits.poll() ?: break
+                    outboundAudit.recordSummary(next)
+                }
+                refreshCapturePolicyInternal()
+            }
             val capabilities = capabilityRegistry.startAll(capabilityHost)
-            BootOutcome.Ready(
-                Bootstrapped(
-                    database = database,
-                    diagnostics = diagnostics,
-                    settings = settings,
-                    schemaVersion = actualVersion,
-                    capabilities = capabilities,
-                    providers = providers,
-                    usage = usage,
-                    conversations = conversations,
-                ),
+            val ready = Bootstrapped(
+                database = database,
+                diagnostics = diagnostics,
+                settings = settings,
+                schemaVersion = actualVersion,
+                capabilities = capabilities,
+                providers = providers,
+                usage = usage,
+                conversations = conversations,
+                sources = sources,
+                dataSourceConfig = dataSourceConfig,
+                notificationSources = notificationSources,
+                outboundAudit = outboundAudit,
             )
+            appScope.launch {
+                runCatching { BackgroundRuntime.enqueueRetentionSweep(ready) }
+            }
+            BootOutcome.Ready(ready)
         } catch (_: Exception) {
             runCatching { database.close() }
             BootOutcome.Blocked(CODE_DATABASE_OPEN_FAILED)
@@ -134,5 +285,17 @@ class AppContainer(context: Context) {
         const val CODE_DATABASE_OPEN_FAILED: String = "DATABASE_OPEN_FAILED"
         const val CODE_ENCRYPTION_NOT_ACTIVE: String = "ENCRYPTION_NOT_ACTIVE"
         const val CODE_BOOTSTRAP_FAILED: String = "BOOTSTRAP_FAILED"
+        private const val MAX_PENDING_AUDITS: Int = 256
     }
+
+    private fun recordAudit(summary: EgressAuditSummary) {
+        val repository = outboundAuditRepository
+        if (repository == null) {
+            pendingAudits.add(summary)
+            while (pendingAudits.size > MAX_PENDING_AUDITS) pendingAudits.poll()
+            return
+        }
+        appScope.launch { repository.recordSummary(summary) }
+    }
+
 }

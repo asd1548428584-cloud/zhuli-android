@@ -1,5 +1,6 @@
 package com.zhuli.assistant.core.ai
 
+import com.zhuli.assistant.core.privacy.egress.EgressRequestOptions
 import kotlinx.coroutines.flow.Flow
 
 enum class ChatRole { SYSTEM, USER, ASSISTANT, TOOL }
@@ -43,7 +44,13 @@ data class ChatRequest(
     val temperature: Double = 0.7,
     val maxOutputTokens: Int = 1024,
     val timeoutMillis: Long = 60_000,
+    /** 计费/记录用用途标签；gateway 的用途以 [egress] 为准，两者一致性由调用方负责。 */
     val purpose: String = "CHAT",
+    /**
+     * 出网授权选项（A2）。默认无任何授权：未显式授权的请求会被 EgressGateway fail-closed 阻断。
+     * complete/stream 必须把 [egress] 传给唯一模型客户端，不得绕过网关。
+     */
+    val egress: EgressRequestOptions = EgressRequestOptions(),
 )
 
 data class ChatResponse(
@@ -76,6 +83,8 @@ enum class ProviderErrorKind {
     NETWORK,
     INVALID_RESPONSE,
     CANCELLED,
+    /** 出网隐私门阻断（未授权用途、硬红线、二进制未授权等）；消息只含原因码名，不含正文。 */
+    PRIVACY_BLOCKED,
 }
 
 class ProviderException(
@@ -84,6 +93,7 @@ class ProviderException(
     val retryable: Boolean = false,
     val retryAfterSeconds: Long? = null,
     val requestId: String? = null,
+    val egressBlockReason: String? = null,
     cause: Throwable? = null,
 ) : Exception(kind.name, cause)
 
