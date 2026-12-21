@@ -31,6 +31,8 @@ import androidx.compose.ui.unit.dp
 import com.zhuli.assistant.core.data.repository.SettingEntry
 import com.zhuli.assistant.core.model.settings.SettingType
 import com.zhuli.assistant.ui.AppUiState
+import com.zhuli.assistant.ui.ProviderForm
+import com.zhuli.assistant.capability.AiCapabilityProvider
 import com.zhuli.assistant.ui.components.InfoCardText
 
 @Composable
@@ -38,6 +40,8 @@ fun SettingsScreen(
     state: AppUiState,
     onSettingChanged: (String, String) -> Unit,
     onSettingReset: (String) -> Unit,
+    onSaveProvider: (ProviderForm) -> Unit,
+    onTestProvider: () -> Unit,
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize().testTag("screen_settings"),
@@ -62,7 +66,16 @@ fun SettingsScreen(
                         )
                     }
                 }
-                items(state.settings, key = { it.definition.id }) { entry ->
+                item {
+                    ProviderSettingsCard(state, onSaveProvider, onTestProvider)
+                }
+                item {
+                    BudgetSettingsCard(state, onSettingChanged)
+                }
+                items(
+                    state.settings.filter { it.definition.ownerModuleId != AiCapabilityProvider.MODULE_ID },
+                    key = { it.definition.id },
+                ) { entry ->
                     SettingCard(entry, onSettingChanged, onSettingReset)
                 }
                 item {

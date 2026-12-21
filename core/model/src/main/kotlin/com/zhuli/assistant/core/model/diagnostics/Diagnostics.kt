@@ -28,6 +28,8 @@ object DiagnosticTokens {
         const val SETTINGS = "SETTINGS"
         const val CAPABILITY = "CAPABILITY"
         const val DEV = "DEV_PROBE"
+        const val AI = "AI_PROVIDER"
+        const val BUDGET = "API_BUDGET"
     }
 
     object Code {
@@ -38,5 +40,10 @@ object DiagnosticTokens {
         const val SETTING_RESET = "SETTING_RESET"
         const val CAPABILITY_STARTED = "CAPABILITY_STARTED"
         const val LOCAL_PROBE = "LOCAL_PROBE"
+        const val PROVIDER_SAVED = "PROVIDER_SAVED"
+        const val PROVIDER_TEST_OK = "PROVIDER_TEST_OK"
+        const val PROVIDER_TEST_FAILED = "PROVIDER_TEST_FAILED"
+        const val BUDGET_BLOCKED = "BUDGET_BLOCKED"
+        const val CHAT_REQUEST = "CHAT_REQUEST"
     }
 }

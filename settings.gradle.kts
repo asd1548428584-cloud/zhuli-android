@@ -31,4 +31,5 @@ rootProject.name = "zhuli"
 include(":app")
 include(":core:model")
 include(":core:privacy")
+include(":core:ai")
 include(":core:data")

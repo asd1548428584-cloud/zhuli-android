@@ -35,9 +35,15 @@ enum class MainTab(val label: String, val glyph: String) {
 @Composable
 fun ZhuliApp(
     state: AppUiState,
+    chatState: ChatUiState,
     onWriteProbe: () -> Unit,
     onSettingChanged: (String, String) -> Unit,
     onSettingReset: (String) -> Unit,
+    onSaveProvider: (ProviderForm) -> Unit,
+    onTestProvider: () -> Unit,
+    onChatDraftChange: (String) -> Unit,
+    onChatSend: () -> Unit,
+    onChatCancel: () -> Unit,
 ) {
     var selectedTabName by rememberSaveable { mutableStateOf(MainTab.CHAT.name) }
     val selectedTab = MainTab.valueOf(selectedTabName)
@@ -76,13 +82,21 @@ fun ZhuliApp(
     ) { innerPadding ->
         Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
             when (selectedTab) {
-                MainTab.CHAT -> ChatScreen(state)
+                MainTab.CHAT -> ChatScreen(
+                    appState = state,
+                    chatState = chatState,
+                    onDraftChange = onChatDraftChange,
+                    onSend = onChatSend,
+                    onCancel = onChatCancel,
+                )
                 MainTab.WORKBENCH -> WorkbenchScreen(state = state, onWriteProbe = onWriteProbe)
                 MainTab.MEMORY -> MemoryScreen()
                 MainTab.SETTINGS -> SettingsScreen(
                     state = state,
                     onSettingChanged = onSettingChanged,
                     onSettingReset = onSettingReset,
+                    onSaveProvider = onSaveProvider,
+                    onTestProvider = onTestProvider,
                 )
             }
         }

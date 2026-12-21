@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.zhuli.assistant.ui.AppViewModel
+import com.zhuli.assistant.ui.ChatViewModel
 import com.zhuli.assistant.ui.ZhuliApp
 import com.zhuli.assistant.ui.theme.ZhuliTheme
 
@@ -24,6 +25,8 @@ class MainActivity : ComponentActivity() {
         setContent {
             val viewModel: AppViewModel = viewModel { AppViewModel(container) }
             val state by viewModel.uiState.collectAsStateWithLifecycle()
+            val chatViewModel: ChatViewModel = viewModel { ChatViewModel(container) }
+            val chatState by chatViewModel.uiState.collectAsStateWithLifecycle()
             val systemDark = isSystemInDarkTheme()
             val darkTheme = when (state.themeValue) {
                 "LIGHT" -> false
@@ -34,9 +37,15 @@ class MainActivity : ComponentActivity() {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     ZhuliApp(
                         state = state,
+                        chatState = chatState,
                         onWriteProbe = viewModel::writeProbe,
                         onSettingChanged = viewModel::setSetting,
                         onSettingReset = viewModel::resetSetting,
+                        onSaveProvider = viewModel::saveProvider,
+                        onTestProvider = viewModel::testProvider,
+                        onChatDraftChange = chatViewModel::updateDraft,
+                        onChatSend = chatViewModel::sendDraft,
+                        onChatCancel = chatViewModel::cancel,
                     )
                 }
             }

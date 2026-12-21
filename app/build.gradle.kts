@@ -11,10 +11,10 @@ android {
         applicationId = "com.zhuli.assistant"
         minSdk = 28
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0-a0"
+        versionCode = 2
+        versionName = "0.1.0-a1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        buildConfigField("String", "BUILD_STAGE", "\"A0\"")
+        buildConfigField("String", "BUILD_STAGE", "\"A1\"")
     }
 
     buildTypes {
@@ -50,6 +50,7 @@ kotlin {
 dependencies {
     implementation(project(":core:model"))
     implementation(project(":core:privacy"))
+    implementation(project(":core:ai"))
     implementation(project(":core:data"))
 
     val composeBom = platform(libs.androidx.compose.bom)

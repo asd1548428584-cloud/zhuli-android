@@ -157,7 +157,7 @@ class DatabaseEncryptionTest {
     }
 
     @Test
-    fun migratesEncryptedV1SchemaToV2AndPreservesRows() {
+    fun migratesEncryptedV1SchemaToCurrentAndPreservesRows() {
         val passphrase = passphrase()
         val file = context.getDatabasePath(dbName)
         file.parentFile?.mkdirs()
@@ -192,12 +192,25 @@ class DatabaseEncryptionTest {
 
         val migrated = ZhuliDatabaseFactory.create(context, passphrase, dbName)
         val version = migrated.openHelper.writableDatabase.version
-        assertThat(version).isEqualTo(2)
+        assertThat(version).isEqualTo(3)
         val rows = runBlocking { migrated.diagnosticsDao().recent(10) }
         assertThat(rows.map { it.code }).containsExactly("LEGACY_ROW")
         runBlocking {
             migrated.settingsDao().upsert(SettingValueEntity("appearance.theme", "DARK", 99L, "TEST"))
             assertThat(migrated.settingsDao().get("appearance.theme")?.value).isEqualTo("DARK")
+            migrated.providerDao().upsert(
+                com.zhuli.assistant.core.data.db.ProviderConfigEntity(
+                    id = "default",
+                    displayName = "migrated",
+                    baseUrl = "https://example.com/v1",
+                    modelId = "m",
+                    enabled = true,
+                    inputPriceMicrosPerMillionTokens = 0,
+                    outputPriceMicrosPerMillionTokens = 0,
+                    updatedAt = 100L,
+                ),
+            )
+            assertThat(migrated.providerDao().get("default")?.displayName).isEqualTo("migrated")
         }
         migrated.close()
         assertThat(ZhuliDatabaseFactory.looksLikePlaintextSqlite(context, dbName)).isFalse()

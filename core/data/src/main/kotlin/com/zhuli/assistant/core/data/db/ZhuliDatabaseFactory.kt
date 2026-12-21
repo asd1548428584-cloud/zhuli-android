@@ -26,7 +26,7 @@ object ZhuliDatabaseFactory {
         ensureSqlCipherLoaded()
         return Room.databaseBuilder(context.applicationContext, ZhuliDatabase::class.java, name)
             .openHelperFactory(SupportOpenHelperFactory(passphrase))
-            .addMigrations(ZhuliDatabase.MIGRATION_1_2)
+            .addMigrations(ZhuliDatabase.MIGRATION_1_2, ZhuliDatabase.MIGRATION_2_3)
             .build()
     }
 

@@ -37,6 +37,7 @@ ksp {
 dependencies {
     api(project(":core:model"))
     api(project(":core:privacy"))
+    api(project(":core:ai"))
 
     implementation(libs.androidx.core.ktx)
     // :app 需要引用 ZhuliDatabase 的 RoomDatabase 超类型（openHelper/close）。

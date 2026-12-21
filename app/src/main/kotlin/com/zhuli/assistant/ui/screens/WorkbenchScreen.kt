@@ -28,7 +28,9 @@ import com.zhuli.assistant.core.model.capability.CapabilityRecord
 import com.zhuli.assistant.core.model.capability.CapabilityState
 import com.zhuli.assistant.core.model.diagnostics.DiagnosticEvent
 import com.zhuli.assistant.ui.AppUiState
+import com.zhuli.assistant.ui.AppViewModel
 import com.zhuli.assistant.ui.ProbeState
+import com.zhuli.assistant.ui.UsageUi
 import com.zhuli.assistant.ui.components.InfoCard
 import com.zhuli.assistant.ui.components.InfoCardText
 import java.text.SimpleDateFormat
@@ -90,6 +92,7 @@ fun WorkbenchScreen(state: AppUiState, onWriteProbe: () -> Unit) {
                     }
                 }
                 item { ProbeCard(state, onWriteProbe) }
+                item { UsageCard(state.usage) }
                 item {
                     InfoCardText(
                         title = "运行构建",
@@ -100,6 +103,35 @@ fun WorkbenchScreen(state: AppUiState, onWriteProbe: () -> Unit) {
                 item { DiagnosticsCard(state.diagnosticCount, state.recentDiagnostics) }
                 item { CapabilitiesCard(state.capabilities, state) }
             }
+        }
+    }
+}
+
+@Composable
+private fun UsageCard(usage: UsageUi) {
+    InfoCard(
+        title = "API 用量与预算",
+        modifier = Modifier.testTag("workbench_usage"),
+    ) {
+        val daily = if (usage.dailyLimitMicros > 0) AppViewModel.microsToYuanDisplay(usage.dailyLimitMicros) else "不限"
+        val monthly = if (usage.monthlyLimitMicros > 0) AppViewModel.microsToYuanDisplay(usage.monthlyLimitMicros) else "不限"
+        Text(
+            "今日 ${AppViewModel.microsToYuanDisplay(usage.todayCostMicros)} / $daily · ${usage.todayRequests} 次请求",
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        Text(
+            "本月 ${AppViewModel.microsToYuanDisplay(usage.monthCostMicros)} / $monthly · ${usage.monthRequests} 次请求 · 累计 ${usage.totalRequests} 次",
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        if (usage.lastRequestAt != null) {
+            val time = SimpleDateFormat("MM-dd HH:mm:ss", Locale.getDefault()).format(Date(usage.lastRequestAt))
+            Text(
+                "最近一次 API 请求：$time · ${if (usage.lastRequestSuccess == true) "成功" else "未成功"}（费用为本地估算，usage 缺失时按 token 估算并标记）",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            Text("尚无 API 请求记录", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

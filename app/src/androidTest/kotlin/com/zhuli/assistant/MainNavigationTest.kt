@@ -1,10 +1,12 @@
 package com.zhuli.assistant
 
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Rule
 import org.junit.Test
@@ -35,8 +37,10 @@ class MainNavigationTest {
         composeRule.onNodeWithTag("tab_settings").performClick()
         composeRule.onNodeWithTag("screen_settings").assertExists()
         composeRule.waitUntil(timeoutMillis = 10_000) {
-            composeRule.onAllNodesWithTag("setting_appearance.theme").fetchSemanticsNodes().isNotEmpty()
+            composeRule.onAllNodesWithTag("provider_settings").fetchSemanticsNodes().isNotEmpty()
         }
+        composeRule.onNodeWithTag("screen_settings")
+            .performScrollToNode(hasTestTag("setting_appearance.theme"))
         composeRule.onNodeWithTag("setting_appearance.theme_DARK").performClick()
         composeRule.waitUntil(timeoutMillis = 10_000) {
             composeRule.onAllNodesWithText("当前值：DARK", substring = true)
