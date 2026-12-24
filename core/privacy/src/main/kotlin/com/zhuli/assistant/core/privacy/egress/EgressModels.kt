@@ -16,6 +16,12 @@ enum class EgressPurpose {
     VISION,
     SPEECH_TO_TEXT,
     TEXT_TO_SPEECH,
+    /** 生成每日/每周简报。 */
+    BRIEF,
+    /** 联网搜索（查询词与搜索结果摘要送入模型）。 */
+    WEB_SEARCH,
+    /** 阅读分享/输入的网页内容并送入模型。 */
+    PAGE_READ,
 }
 
 /**

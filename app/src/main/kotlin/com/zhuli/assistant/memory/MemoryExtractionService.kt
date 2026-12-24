@@ -17,6 +17,7 @@ import com.zhuli.assistant.core.ai.ProviderException
 import com.zhuli.assistant.core.ai.TokenEstimator
 import com.zhuli.assistant.core.data.db.SourceRecordEntity
 import com.zhuli.assistant.core.data.repository.DiagnosticRepository
+import com.zhuli.assistant.core.data.repository.DataSourceConfigRepository
 import com.zhuli.assistant.core.data.repository.MemoryRepository
 import com.zhuli.assistant.core.data.repository.ProviderRepository
 import com.zhuli.assistant.core.data.repository.SettingsRepository
@@ -64,6 +65,7 @@ class MemoryExtractionService(
     private val diagnostics: DiagnosticRepository,
     private val usage: UsageRepository,
     private val settings: SettingsRepository,
+    private val dataSourceConfig: DataSourceConfigRepository,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     /** 抽取结果：只含固定 code 与计数，不含正文/密钥。 */
@@ -81,6 +83,20 @@ class MemoryExtractionService(
         val source = sourceRepository.get(sourceId) ?: return ExtractionOutcome(CODE_SOURCE_NOT_FOUND, sourceId)
         if (source.deletedAt != null) {
             return ExtractionOutcome(CODE_SOURCE_NOT_FOUND, sourceId)
+        }
+        // 云端处理授权必须逐次、在当前时刻校验；不能只在采集时或 UI 里检查。
+        if (!dataSourceConfig.isApiAllowed(source.sourceType)) {
+            diagnostics.record(
+                severity = DiagnosticSeverity.INFO,
+                category = DiagnosticTokens.Category.AI,
+                code = CODES.EXTRACT_FAILED,
+                attributes = mapOf("action" to "MEMORY_EXTRACT", "reason" to CODE_API_PROCESSING_NOT_ALLOWED),
+            )
+            return ExtractionOutcome(
+                code = CODE_API_PROCESSING_NOT_ALLOWED,
+                sourceId = sourceId,
+                errorCode = CODE_API_PROCESSING_NOT_ALLOWED,
+            )
         }
         return extractSource(source, autoSave)
     }
@@ -426,6 +442,7 @@ class MemoryExtractionService(
         const val CODE_MONTHLY_LIMIT_REACHED: String = "MONTHLY_LIMIT_REACHED"
         const val CODE_PER_TASK_LIMIT_REACHED: String = "PER_TASK_LIMIT_REACHED"
         const val CODE_PRIVACY_BLOCKED: String = "PRIVACY_BLOCKED"
+        const val CODE_API_PROCESSING_NOT_ALLOWED: String = "API_PROCESSING_NOT_ALLOWED"
         const val PURPOSE_MEMORY_EXTRACT: String = "MEMORY_EXTRACT"
 
         private object CODES {

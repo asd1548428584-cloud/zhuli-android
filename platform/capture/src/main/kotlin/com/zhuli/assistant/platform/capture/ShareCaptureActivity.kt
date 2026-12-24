@@ -25,11 +25,6 @@ class ShareCaptureActivity : Activity() {
                 finish()
                 return
             }
-            if (!CaptureRuntime.isSourceEnabled(CaptureSourceType.SHARE)) {
-                finish()
-                return
-            }
-
             val text = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
             val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)?.trim()
             val mimeType = intent.type
@@ -40,8 +35,9 @@ class ShareCaptureActivity : Activity() {
                 return
             }
 
-            val capture = CapturedSourceSanitizer.sanitize(
-                CapturedSource(
+            if (CaptureRuntime.isSourceEnabled(CaptureSourceType.SHARE)) {
+                val capture = CapturedSourceSanitizer.sanitize(
+                    CapturedSource(
                     sourceType = CaptureSourceType.SHARE,
                     sourceRef = "share:${System.currentTimeMillis()}",
                     sourceKey = "share:${System.currentTimeMillis()}",
@@ -54,9 +50,23 @@ class ShareCaptureActivity : Activity() {
                         streamUri?.let { put("streamUri", it) }
                         put("action", intent.action.toString())
                     },
+                    )
                 )
-            )
-            CaptureRuntime.submitAsync(capture)
+                CaptureRuntime.submitAsync(capture)
+            }
+            // 用户分享网址/文字时打开本应用的聊天页；即使没有开启“分享采集”也要能阅读/提问。
+            // 只打开文字；纯图片等 stream-only 分享仍只做本地采集，不做媒体理解。
+            if (text.isNotBlank()) {
+                val launch = packageManager.getLaunchIntentForPackage(packageName)
+                if (launch != null) {
+                    launch.action = Intent.ACTION_SEND
+                    launch.type = "text/plain"
+                    launch.putExtra(Intent.EXTRA_TEXT, text)
+                    subject?.let { launch.putExtra(Intent.EXTRA_SUBJECT, it) }
+                    launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    startActivity(launch)
+                }
+            }
         } catch (_: Throwable) {
             // 分享入口任何异常都不得崩溃或阻塞系统分享面板。
         }

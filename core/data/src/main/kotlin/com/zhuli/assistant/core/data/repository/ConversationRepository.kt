@@ -62,6 +62,32 @@ class ConversationRepository(
         null
     }
 
+    suspend fun recent(limit: Int = 20): List<StoredConversation> = try {
+        dao.recent(limit.coerceIn(1, 100)).map { it.toStored() }
+    } catch (_: Exception) {
+        emptyList()
+    }
+
+    suspend fun get(id: String): StoredConversation? = try {
+        dao.get(id)?.toStored()
+    } catch (_: Exception) {
+        null
+    }
+
+    /** 新建一段对话；没有消息时也可存在，标题由第一条用户消息写入。 */
+    suspend fun startNew(now: Long = clock()): StoredConversation {
+        val created = ConversationEntity(
+            id = UUID.randomUUID().toString(),
+            title = null,
+            createdAt = now,
+            updatedAt = now,
+            providerId = null,
+            modelId = null,
+        )
+        dao.upsert(created)
+        return created.toStored()
+    }
+
     suspend fun messages(conversationId: String): List<StoredMessage> = try {
         dao.messages(conversationId).map { it.toStored() }
     } catch (_: Exception) {

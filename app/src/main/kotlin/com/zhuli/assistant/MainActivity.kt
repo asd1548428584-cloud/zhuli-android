@@ -1,5 +1,6 @@
 package com.zhuli.assistant
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -18,10 +20,14 @@ import com.zhuli.assistant.ui.MemoryViewModel
 import com.zhuli.assistant.ui.AgentViewModel
 import com.zhuli.assistant.ui.ZhuliApp
 import com.zhuli.assistant.ui.theme.ZhuliTheme
+import kotlinx.coroutines.flow.MutableStateFlow
 
 class MainActivity : ComponentActivity() {
+    private val incomingSharedText = MutableStateFlow<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        incomingSharedText.value = extractSharedText(intent)
         enableEdgeToEdge()
         val container = (application as ZhuliApplication).container
         setContent {
@@ -29,6 +35,14 @@ class MainActivity : ComponentActivity() {
             val state by viewModel.uiState.collectAsStateWithLifecycle()
             val chatViewModel: ChatViewModel = viewModel { ChatViewModel(container) }
             val chatState by chatViewModel.uiState.collectAsStateWithLifecycle()
+            val sharedText by incomingSharedText.collectAsStateWithLifecycle()
+            LaunchedEffect(sharedText) {
+                val text = sharedText
+                if (!text.isNullOrBlank()) {
+                    chatViewModel.handleSharedContent(text)
+                    incomingSharedText.value = null
+                }
+            }
             val memoryViewModel: MemoryViewModel = viewModel { MemoryViewModel(container) }
             val memoryState by memoryViewModel.uiState.collectAsStateWithLifecycle()
             val agentViewModel: AgentViewModel = viewModel { AgentViewModel(container, application) }
@@ -52,9 +66,17 @@ class MainActivity : ComponentActivity() {
                         onTestProvider = viewModel::testProvider,
                         onUpdateSource = viewModel::updateSourceConfig,
                         onSetNotificationAllowed = viewModel::setNotificationPackageAllowed,
+                        onSyncSource = viewModel::syncSource,
+                        onSyncAll = viewModel::syncAllEnabledSources,
+                        onSeedNotificationRules = viewModel::seedNotificationRules,
+                        onRefreshSourceAccess = viewModel::refreshSourceAccess,
                         onChatDraftChange = chatViewModel::updateDraft,
                         onChatSend = chatViewModel::sendDraft,
                         onChatCancel = chatViewModel::cancel,
+                        onChatWebSearchToggle = chatViewModel::setWebSearchEnabled,
+                        onChatDismissWebPage = chatViewModel::dismissWebPage,
+                        onChatNewConversation = chatViewModel::startNewConversation,
+                        onChatSelectConversation = chatViewModel::selectConversation,
                         onMemoryQueryChange = memoryViewModel::updateQuery,
                         onMemorySearch = memoryViewModel::search,
                         onMemoryExtractLatest = memoryViewModel::extractLatest,
@@ -76,6 +98,22 @@ class MainActivity : ComponentActivity() {
                 )
                 }
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val text = extractSharedText(intent)
+        if (!text.isNullOrBlank()) incomingSharedText.value = text
+    }
+
+    private fun extractSharedText(intent: Intent?): String? {
+        if (intent == null) return null
+        return when (intent.action) {
+            Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()?.takeIf { it.isNotEmpty() }
+            Intent.ACTION_VIEW -> intent.dataString?.trim()?.takeIf { it.isNotEmpty() }
+            else -> null
         }
     }
 }

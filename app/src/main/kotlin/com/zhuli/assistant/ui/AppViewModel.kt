@@ -1,5 +1,6 @@
 package com.zhuli.assistant.ui
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zhuli.assistant.BuildConfig
@@ -21,6 +22,12 @@ import com.zhuli.assistant.core.model.diagnostics.DiagnosticSeverity
 import com.zhuli.assistant.core.model.diagnostics.DiagnosticTokens
 import com.zhuli.assistant.core.model.secret.SecretStoreOutcome
 import com.zhuli.assistant.di.AppContainer
+import com.zhuli.assistant.platform.capture.DefaultPackageAllowlist
+import com.zhuli.assistant.source.InstalledAppInfo
+import com.zhuli.assistant.source.SourceAccessManager
+import com.zhuli.assistant.source.SourceAccessPolicy
+import com.zhuli.assistant.source.SourceSyncService
+import com.zhuli.assistant.ui.screens.sourceLabel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -31,6 +38,7 @@ import kotlinx.coroutines.withContext
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 sealed interface ProbeState {
@@ -93,6 +101,12 @@ data class AppUiState(
     val notificationRules: List<NotificationSourceRuleEntity> = emptyList(),
     val recentAudits: List<OutboundAuditEntity> = emptyList(),
     val blockedAuditCount: Int = 0,
+    /** 来源授权状态（权限中心展示；key=SourceTypes.*，不含 Drawable/Context）。 */
+    val sourceAccess: Map<String, SourceAccessPolicy.SourceAccessInfo> = emptyMap(),
+    /** 是否有来源同步进行中（防重入）。 */
+    val sourceSyncBusy: Boolean = false,
+    /** 最近一次同步/授权操作的中文提示（固定文案，无正文）。 */
+    val sourceSyncMessage: String? = null,
 ) {
     val themeValue: String
         get() = settings.firstOrNull { it.definition.id == AppearanceCapabilityProvider.THEME_ID }?.value
@@ -104,6 +118,7 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
     val uiState: StateFlow<AppUiState> = _uiState.asStateFlow()
 
     private val probeSequence = AtomicLong(0L)
+    private val sourceSyncInFlight = AtomicBoolean(false)
     private var bootEventRecorded: Boolean = false
 
     init {
@@ -275,6 +290,102 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
         val handle = readyHandle() ?: return
         viewModelScope.launch {
             withContext(Dispatchers.IO) { handle.sources.softDelete(sourceId) }
+            refreshSnapshot(handle)
+            container.notifyDataChanged()
+        }
+    }
+
+    /**
+     * 刷新所有来源的授权状态（权限中心数据）。由 UI 在进入页面/返回前台/手动刷新时调用；
+     * 内部走 IO，不保存 Context/Drawable。
+     */
+    fun refreshSourceAccess(context: Context) {
+        val handle = readyHandle() ?: return
+        viewModelScope.launch {
+            val infos = withContext(Dispatchers.IO) { SourceAccessManager.hubInfos(context) }
+            _uiState.update { it.copy(sourceAccess = infos.associate { info -> info.sourceType to info }) }
+        }
+    }
+
+    /**
+     * 立即同步单个来源。固定结果码→中文短句；完成后 refreshSnapshot + notifyDataChanged。
+     * sourceSyncBusy 防重入（同步全部时逐个调用，不走这里的防重入）。
+     */
+    fun syncSource(context: Context, sourceType: String) {
+        val handle = readyHandle() ?: return
+        if (_uiState.value.sourceSyncBusy) return
+        if (!sourceSyncInFlight.compareAndSet(false, true)) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(sourceSyncBusy = true, sourceSyncMessage = null) }
+            val outcome = withContext(Dispatchers.IO) {
+                SourceSyncService(context, handle).sync(sourceType)
+            }
+            _uiState.update {
+                it.copy(
+                    sourceSyncBusy = false,
+                    sourceSyncMessage = outcome.label ?: SourceAccessPolicy.outcomeMessage(outcome.code, outcome.created),
+                )
+            }
+            sourceSyncInFlight.set(false)
+            refreshSnapshot(handle)
+            container.notifyDataChanged()
+        }
+    }
+
+    /**
+     * 同步全部已开启且 READY 的来源（仅批量可同步类型）。结果合并为一条中文提示。
+     */
+    fun syncAllEnabledSources(context: Context) {
+        val handle = readyHandle() ?: return
+        if (_uiState.value.sourceSyncBusy) return
+        if (!sourceSyncInFlight.compareAndSet(false, true)) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(sourceSyncBusy = true, sourceSyncMessage = null) }
+            val targets = _uiState.value.sourceConfigs
+                .filter { it.enabled }
+                .map { it.sourceType }
+                .filter { SourceAccessPolicy.isBatchSyncable(it) }
+                .filter { (_uiState.value.sourceAccess[it]?.state == SourceAccessPolicy.SourceAccessState.READY) }
+            val service = SourceSyncService(context, handle)
+            var created = 0
+            val skippedTypes = mutableListOf<String>()
+            for (type in targets) {
+                val outcome = service.sync(type)
+                created += outcome.created
+                if (outcome.code != SourceAccessPolicy.SyncCodes.SYNC_OK && outcome.code != SourceAccessPolicy.SyncCodes.SYNC_EMPTY) {
+                    skippedTypes += sourceLabel(type)
+                }
+            }
+            val message = buildString {
+                append("已同步 ${targets.size} 个来源")
+                if (targets.isEmpty()) append("（没有已开启的可同步来源）") else append("：入库 $created 条")
+                if (skippedTypes.isNotEmpty()) append("；未就绪：${skippedTypes.joinToString("、")}")
+            }
+            _uiState.update { it.copy(sourceSyncBusy = false, sourceSyncMessage = message) }
+            sourceSyncInFlight.set(false)
+            refreshSnapshot(handle)
+            container.notifyDataChanged()
+        }
+    }
+
+    /**
+     * 通知白名单 seed：已安装应用列表由 UI（InstalledAppsProvider）加载后传入。
+     * - 规则表为空：为默认白名单（DefaultPackageAllowlist.DEFAULT_PACKAGES）命中的应用写 enabled=true 规则；
+     * - 已有规则：只补写缺失的新安装应用（enabled=false，默认保守）。
+     * 完成后 refreshSnapshot + notifyDataChanged（容器刷新 CaptureRuntime 白名单）。
+     */
+    fun seedNotificationRules(apps: List<InstalledAppInfo>) {
+        val handle = readyHandle() ?: return
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                val existing = handle.notificationSources.all()
+                val existingPackages = existing.map { it.packageName }.toSet()
+                for (app in apps) {
+                    if (app.packageName in existingPackages) continue
+                    val enabled = DefaultPackageAllowlist.isAllowed(app.packageName)
+                    handle.notificationSources.setAllowed(app.packageName, app.label, enabled)
+                }
+            }
             refreshSnapshot(handle)
             container.notifyDataChanged()
         }

@@ -8,6 +8,7 @@ import com.zhuli.assistant.core.model.secret.SecretStoreOutcome
 import com.zhuli.assistant.core.privacy.egress.EgressGateway
 import com.zhuli.assistant.di.AppContainer
 import com.zhuli.assistant.memory.EmbeddingIndexService
+import com.zhuli.assistant.memory.MemoryApiAccessPolicy
 import com.zhuli.assistant.memory.MemoryExtractionService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -57,6 +58,7 @@ object AppJobHandlers {
                 diagnostics = handle.diagnostics,
                 usage = handle.usage,
                 settings = handle.settings,
+                dataSourceConfig = handle.dataSourceConfig,
             )
             reporter.report(0, 1, sourceId)
             val outcome = service.extractFromSource(sourceId, autoSave = false)
@@ -68,6 +70,7 @@ object AppJobHandlers {
                 MemoryExtractionService.CODE_DAILY_LIMIT_REACHED,
                 MemoryExtractionService.CODE_MONTHLY_LIMIT_REACHED,
                 MemoryExtractionService.CODE_PER_TASK_LIMIT_REACHED,
+                MemoryExtractionService.CODE_API_PROCESSING_NOT_ALLOWED,
                 -> BackgroundRuntime.JobResult.Paused(outcome.code)
 
                 MemoryExtractionService.CODE_SOURCE_NOT_FOUND,
@@ -99,6 +102,11 @@ object AppJobHandlers {
                 providerRepository = handle.providers,
                 usage = handle.usage,
                 diagnostics = handle.diagnostics,
+                apiAccessPolicy = MemoryApiAccessPolicy(
+                    memoryRepository = memoryRepository(handle),
+                    sourceRepository = handle.sources,
+                    dataSourceConfig = handle.dataSourceConfig,
+                ),
             )
             val embeddingModel = handle.settings.read(EMBEDDING_MODEL_ID)?.trim()?.takeIf { it.isNotEmpty() }
             reporter.report(0, 1, null)

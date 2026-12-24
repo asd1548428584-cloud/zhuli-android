@@ -1,5 +1,6 @@
 package com.zhuli.assistant.ui
 
+import android.content.Context
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,6 +25,7 @@ import com.zhuli.assistant.ui.screens.MemoryScreen
 import com.zhuli.assistant.ui.screens.SettingsScreen
 import com.zhuli.assistant.ui.screens.WorkbenchScreen
 import com.zhuli.assistant.ui.AgentUiState
+import com.zhuli.assistant.source.InstalledAppInfo
 
 enum class MainTab(val label: String, val glyph: String) {
     CHAT("聊天", "聊"),
@@ -54,9 +56,17 @@ fun ZhuliApp(
     onTestProvider: () -> Unit,
     onUpdateSource: (String, Boolean?, Boolean?, Int?) -> Unit,
     onSetNotificationAllowed: (String, String?, Boolean) -> Unit,
+    onSyncSource: (Context, String) -> Unit = { _, _ -> },
+    onSyncAll: (Context) -> Unit = {},
+    onSeedNotificationRules: (List<InstalledAppInfo>) -> Unit = {},
+    onRefreshSourceAccess: (Context) -> Unit = {},
     onChatDraftChange: (String) -> Unit,
     onChatSend: () -> Unit,
     onChatCancel: () -> Unit,
+    onChatWebSearchToggle: (Boolean) -> Unit = {},
+    onChatDismissWebPage: () -> Unit = {},
+    onChatNewConversation: () -> Unit = {},
+    onChatSelectConversation: (String) -> Unit = {},
     onMemoryQueryChange: (String) -> Unit,
     onMemorySearch: () -> Unit,
     onMemoryExtractLatest: () -> Unit,
@@ -78,7 +88,7 @@ fun ZhuliApp(
                     Column {
                         Text("zhuli", style = MaterialTheme.typography.titleLarge)
                         Text(
-                            "A0 · 本地运行基座",
+                            "1.1 · 本地优先的个人助手",
                             style = MaterialTheme.typography.labelSmall,
                         )
                     }
@@ -110,6 +120,10 @@ fun ZhuliApp(
                     onDraftChange = onChatDraftChange,
                     onSend = onChatSend,
                     onCancel = onChatCancel,
+                    onWebSearchToggle = onChatWebSearchToggle,
+                    onDismissWebPage = onChatDismissWebPage,
+                    onNewConversation = onChatNewConversation,
+                    onSelectConversation = onChatSelectConversation,
                 )
                 MainTab.WORKBENCH -> WorkbenchScreen(
                     state = state,
@@ -144,6 +158,10 @@ fun ZhuliApp(
                     onTestProvider = onTestProvider,
                     onUpdateSource = onUpdateSource,
                     onSetNotificationAllowed = onSetNotificationAllowed,
+                    onSyncSource = onSyncSource,
+                    onSyncAll = onSyncAll,
+                    onSeedNotificationRules = onSeedNotificationRules,
+                    onRefreshSourceAccess = onRefreshSourceAccess,
                 )
             }
         }

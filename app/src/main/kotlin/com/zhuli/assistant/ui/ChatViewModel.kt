@@ -30,7 +30,18 @@ import com.zhuli.assistant.core.privacy.egress.EgressRequestOptions
 import com.zhuli.assistant.di.AppContainer
 import com.zhuli.assistant.core.data.repository.MemoryRepository
 import com.zhuli.assistant.memory.MemoryRetrievalService
+import com.zhuli.assistant.memory.MemoryApiAccessPolicy
+import com.zhuli.assistant.websearch.PageReadCodes
+import com.zhuli.assistant.websearch.PageReadResult
+import com.zhuli.assistant.websearch.SearchCodes
+import com.zhuli.assistant.websearch.UrlExtractor
+import com.zhuli.assistant.websearch.WebPage
+import com.zhuli.assistant.websearch.WebPageReader
+import com.zhuli.assistant.websearch.WebSearchService
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -51,6 +62,12 @@ data class ChatMessageUi(
     val errorCode: String? = null,
 )
 
+data class ChatConversationUi(
+    val id: String,
+    val title: String,
+    val updatedAt: Long,
+)
+
 data class ChatUiState(
     val loading: Boolean = true,
     val unavailableReason: String? = null,
@@ -65,6 +82,14 @@ data class ChatUiState(
     val dailyLimitMicros: Long = 0L,
     val monthlyLimitMicros: Long = 0L,
     val requestsToday: Int = 0,
+    val webSearchEnabled: Boolean = false,
+    val webBusy: Boolean = false,
+    val webNotice: String? = null,
+    val webError: String? = null,
+    val webSources: List<ChatWebSourceUi> = emptyList(),
+    val webPage: ChatWebPageUi? = null,
+    val conversations: List<ChatConversationUi> = emptyList(),
+    val currentConversationId: String? = null,
 )
 
 /**
@@ -79,6 +104,9 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     private var conversationId: String? = null
     private var streamingJob: Job? = null
     private var memoryRetrievalService: MemoryRetrievalService? = null
+    private var memoryApiAccessPolicy: MemoryApiAccessPolicy? = null
+    private val webSearchService = WebSearchService()
+    private val webPageReader = WebPageReader()
 
     init {
         viewModelScope.launch {
@@ -92,8 +120,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 is AppContainer.BootOutcome.Ready -> {
                     val ready = outcome.handle
                     handle = ready
-                    memoryRetrievalService = MemoryRetrievalService(
-                        memoryRepository = MemoryRepository(
+                    val memoryRepo = MemoryRepository(
                             candidateDao = ready.database.memoryCandidateDao(),
                             factDao = ready.database.memoryFactDao(),
                             evidenceDao = ready.database.memoryEvidenceDao(),
@@ -101,7 +128,14 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                             entityDao = ready.database.memoryEntityDao(),
                             revisionDao = ready.database.memoryRevisionDao(),
                             embeddingDao = ready.database.memoryEmbeddingDao(),
-                        ),
+                        )
+                    memoryApiAccessPolicy = MemoryApiAccessPolicy(
+                        memoryRepository = memoryRepo,
+                        sourceRepository = ready.sources,
+                        dataSourceConfig = ready.dataSourceConfig,
+                    )
+                    memoryRetrievalService = MemoryRetrievalService(
+                        memoryRepository = memoryRepo,
                         embeddingClient = null,
                         providerRepository = ready.providers,
                         diagnostics = ready.diagnostics,
@@ -127,6 +161,104 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         _uiState.update { it.copy(draft = text) }
     }
 
+    /** 新建一段空对话；不会删除任何历史消息。 */
+    fun startNewConversation() {
+        val ready = handle ?: return
+        if (_uiState.value.streaming || _uiState.value.loading) return
+        viewModelScope.launch {
+            val conversation = withContext(Dispatchers.IO) { ready.conversations.startNew() }
+            conversationId = conversation.id
+            _uiState.update { state ->
+                state.copy(
+                    currentConversationId = conversation.id,
+                    messages = emptyList(),
+                    errorCode = null,
+                    webPage = null,
+                    webSources = emptyList(),
+                    webNotice = null,
+                    webError = null,
+                )
+            }
+            refreshConversationList(ready)
+            container.notifyDataChanged()
+        }
+    }
+
+    fun selectConversation(id: String) {
+        val ready = handle ?: return
+        if (_uiState.value.streaming || _uiState.value.loading) return
+        viewModelScope.launch {
+            val conversation = withContext(Dispatchers.IO) { ready.conversations.get(id) } ?: return@launch
+            conversationId = conversation.id
+            val stored = withContext(Dispatchers.IO) { ready.conversations.messages(conversation.id) }
+            _uiState.update { state ->
+                state.copy(
+                    currentConversationId = conversation.id,
+                    messages = stored.map { it.toUi() },
+                    errorCode = null,
+                    webPage = null,
+                    webSources = emptyList(),
+                    webNotice = null,
+                    webError = null,
+                )
+            }
+            refreshConversationList(ready)
+        }
+    }
+
+    /** 联网搜索开关：关闭时不会发起搜索请求；分享网址的网页阅读不受此开关影响。 */
+    fun setWebSearchEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(webSearchEnabled = enabled) }
+    }
+
+    /**
+     * 来自系统分享/链接的文字。有网址时立即读取网页文字并预填问题；
+     * 普通文字直接填入输入框。
+     */
+    fun handleSharedContent(rawText: String?) {
+        val text = rawText?.trim().orEmpty()
+        if (text.isEmpty()) return
+        val url = UrlExtractor.firstUrl(text)
+        if (url == null) {
+            _uiState.update { it.copy(draft = text, errorCode = null) }
+            return
+        }
+        _uiState.update {
+            it.copy(
+                draft = "请总结这个网页的主要内容：$url",
+                webSearchEnabled = true,
+                webPage = null,
+                webSources = emptyList(),
+                webError = null,
+                webNotice = "正在读取网页文字…",
+                webBusy = true,
+            )
+        }
+        viewModelScope.launch {
+            val result = runCatching { webPageReader.read(url) }.getOrNull()
+            when (result) {
+                is PageReadResult.Success -> _uiState.update {
+                    it.copy(
+                        webPage = ChatWebContextBuilder.pageUi(result.page),
+                        webNotice = "已读取网页文字 ${result.page.charCount} 字；可点「发送」让 AI 基于网页回答，或先移除预览。",
+                        webError = null,
+                        webBusy = false,
+                    )
+                }
+                is PageReadResult.Failed -> _uiState.update {
+                    it.copy(webNotice = null, webError = webErrorMessage(result.code), webBusy = false)
+                }
+                null -> _uiState.update {
+                    it.copy(webNotice = null, webError = "读取网页失败：NETWORK", webBusy = false)
+                }
+            }
+        }
+    }
+
+    fun dismissWebPage() {
+        _uiState.update { it.copy(webPage = null, webError = null) }
+    }
+
     fun sendDraft() {
         val ready = handle ?: return
         val text = _uiState.value.draft.trim()
@@ -143,9 +275,14 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                     conversationId = prep.conversationId
                     _uiState.update { state ->
                         state.copy(
+                            currentConversationId = prep.conversationId,
                             draft = "",
                             streaming = true,
                             errorCode = null,
+                            webBusy = true,
+                            webSources = emptyList(),
+                            webNotice = null,
+                            webError = null,
                             messages = state.messages + listOf(
                                 prep.userMessage.toUi(),
                                 prep.assistantMessage.toUi(),
@@ -199,7 +336,8 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             return SendPrep.Rejected(decision.name)
         }
 
-        val conversation = ready.conversations.ensureActiveConversation(now)
+        val conversation = conversationId?.let { ready.conversations.get(it) }
+            ?: ready.conversations.startNew(now)
         val userMessage = ready.conversations.addUserMessage(conversation.id, text, now)
         val requestId = UUID.randomUUID().toString()
         val assistantMessage = ready.conversations.addAssistantPlaceholder(
@@ -246,9 +384,39 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     private suspend fun streamReply(ready: AppContainer.Bootstrapped, prep: SendPrep.Ready) {
-        val memories = withContext(Dispatchers.IO) {
+        val pendingPage = _uiState.value.webPage
+        val wantSearch = _uiState.value.webSearchEnabled
+        val webContext = withContext(Dispatchers.IO) {
+            runCatching { buildWebContext(prep.userMessage.content, pendingPage, wantSearch) }.getOrNull()
+        }
+        if (webContext != null) {
+            _uiState.update { state ->
+                state.copy(
+                    webBusy = false,
+                    webPage = null,
+                    webSources = webContext.sources,
+                    webNotice = webContext.notice,
+                    webError = webContext.errorCode?.let { webErrorMessage(it, search = webContext.usedSearch) },
+                )
+            }
+        } else {
+            _uiState.update { state -> state.copy(webBusy = false, webPage = null) }
+        }
+        val rawMemories = withContext(Dispatchers.IO) {
             runCatching { memoryRetrievalService?.retrieve(prep.userMessage.content, limit = 5) }.getOrNull()
         }.orEmpty()
+        val memories = withContext(Dispatchers.IO) {
+            val policy = memoryApiAccessPolicy
+            if (policy == null) {
+                rawMemories
+            } else {
+                val allowed = ArrayList<MemoryRetrievalService.RetrievedMemory>()
+                for (memory in rawMemories) {
+                    if (policy.isMemoryAllowed(memory.memoryId)) allowed.add(memory)
+                }
+                allowed
+            }
+        }
         val memoryContext = if (memories.isEmpty()) {
             emptyList()
         } else {
@@ -259,19 +427,26 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 ),
             )
         }
+        val egressPurpose = when {
+            webContext?.usedSearch == true -> EgressPurpose.WEB_SEARCH
+            webContext?.usedPage == true -> EgressPurpose.PAGE_READ
+            else -> EgressPurpose.CHAT
+        }
         val request = ChatRequest(
             requestId = prep.requestId,
             providerId = prep.config.id,
             modelId = prep.config.modelId,
             baseUrl = prep.config.baseUrl,
-            messages = memoryContext + prep.history,
+            messages = memoryContext + listOfNotNull(
+                webContext?.systemText?.let { ChatMessage(ChatRole.SYSTEM, it) },
+            ) + prep.history,
             temperature = 0.7,
             maxOutputTokens = 1024,
             timeoutMillis = 90_000,
-            purpose = "CHAT",
+            purpose = egressPurpose.name,
             egress = EgressRequestOptions(
-                purpose = EgressPurpose.CHAT,
-                consent = EgressConsent(allowedPurposes = setOf(EgressPurpose.CHAT)),
+                purpose = egressPurpose,
+                consent = EgressConsent(allowedPurposes = setOf(egressPurpose)),
                 dataClass = DataClass.D2_SENSITIVE_PERSONAL,
             ),
         )
@@ -347,7 +522,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 requestId = prep.requestId,
                 providerId = prep.config.id,
                 modelId = prep.config.modelId,
-                purpose = "CHAT",
+                purpose = egressPurpose.name,
                 inputTokens = inputTokens,
                 outputTokens = outputTokens,
                 totalTokens = totalTokens,
@@ -374,6 +549,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         _uiState.update {
             it.copy(
                 streaming = false,
+                webBusy = false,
                 errorCode = when {
                     errorKind != null -> errorKind?.name
                     cancelled -> null
@@ -382,6 +558,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             )
         }
         streamingJob = null
+        refreshConversationList(ready)
         refreshProviderAndBudget(ready)
         container.notifyDataChanged()
     }
@@ -400,11 +577,95 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
+    private suspend fun buildWebContext(
+        userText: String,
+        preview: ChatWebPageUi?,
+        searchEnabled: Boolean,
+    ): ChatWebContext? {
+        if (preview != null) {
+            val page = WebPage(
+                requestedUrl = preview.url,
+                finalUrl = preview.finalUrl,
+                title = preview.title,
+                siteName = preview.siteName,
+                description = preview.description,
+                text = preview.text,
+                fetchedAt = preview.fetchedAt,
+                charCount = preview.charCount,
+            )
+            return ChatWebContextBuilder.fromPage(page)
+        }
+        val url = UrlExtractor.firstUrl(userText)
+        if (url != null) {
+            return when (val result = webPageReader.read(url)) {
+                is PageReadResult.Success -> ChatWebContextBuilder.fromPage(result.page)
+                is PageReadResult.Failed -> ChatWebContext(
+                    systemText = null,
+                    sources = emptyList(),
+                    notice = "读取网页失败",
+                    errorCode = result.code,
+                    usedSearch = false,
+                    usedPage = true,
+                )
+            }
+        }
+        if (!searchEnabled) return null
+        val outcome = webSearchService.search(userText, maxResults = 6)
+        if (outcome.errorCode != null) return ChatWebContextBuilder.fromSearch(outcome)
+        val topHits = outcome.hits.take(2)
+        val pages: Map<String, WebPage> = coroutineScope {
+            topHits.map { hit ->
+                async {
+                    val result = runCatching { webPageReader.read(hit.url) }.getOrNull()
+                    if (result is PageReadResult.Success) hit.url to result.page else null
+                }
+            }.awaitAll().filterNotNull().toMap()
+        }
+        return ChatWebContextBuilder.fromSearch(outcome, pages)
+    }
+
+    private fun webErrorMessage(code: String, search: Boolean = false): String = when (code) {
+        SearchCodes.EMPTY_QUERY -> "搜索词为空"
+        SearchCodes.QUERY_BLOCKED -> "搜索词包含密码、API Key 等硬红线内容，已阻断搜索（未发起请求）"
+        SearchCodes.ALL_ENGINES_FAILED -> "所有内置搜索源均暂不可用（网络/拦截/改版），请稍后重试或换网络"
+        SearchCodes.NO_RESULTS -> "没有搜到网页结果"
+        PageReadCodes.INVALID_URL -> "网址格式无效（只支持 http/https）"
+        PageReadCodes.PRIVATE_ADDRESS_BLOCKED -> "出于安全考虑，不读取本机或局域网/私有地址"
+        PageReadCodes.FETCH_FAILED -> "网络请求失败或超时"
+        PageReadCodes.HTTP_ERROR -> "网页返回错误状态"
+        PageReadCodes.TOO_LARGE -> "网页超过大小上限，已放弃读取"
+        PageReadCodes.UNSUPPORTED_CONTENT -> "该链接不是可读取的文字网页（只支持 HTML/纯文本）"
+        PageReadCodes.EMPTY_CONTENT -> "网页没有可提取的正文字"
+        PageReadCodes.PARSE_FAILED -> "网页解析失败"
+        else -> if (search) "联网搜索失败：$code" else "网页读取失败：$code"
+    }
+
     private suspend fun loadConversation(ready: AppContainer.Bootstrapped) {
         val conversation = ready.conversations.latest()
         conversationId = conversation?.id
         val stored = if (conversation == null) emptyList() else ready.conversations.messages(conversation.id)
-        _uiState.update { it.copy(messages = stored.map { message -> message.toUi() }) }
+        val recent = ready.conversations.recent(20)
+        _uiState.update {
+            it.copy(
+                messages = stored.map { message -> message.toUi() },
+                currentConversationId = conversation?.id,
+                conversations = recent
+                    .filter { item -> item.title != null || item.id == conversation?.id }
+                    .map { item -> ChatConversationUi(item.id, item.title ?: "新对话", item.updatedAt) },
+            )
+        }
+    }
+
+    private suspend fun refreshConversationList(ready: AppContainer.Bootstrapped) {
+        val currentId = conversationId
+        val recent = ready.conversations.recent(20)
+        _uiState.update {
+            it.copy(
+                conversations = recent
+                    .filter { item -> item.title != null || item.id == currentId }
+                    .map { item -> ChatConversationUi(item.id, item.title ?: "新对话", item.updatedAt) },
+            )
+        }
     }
 
     private suspend fun refreshProviderAndBudget(ready: AppContainer.Bootstrapped) {

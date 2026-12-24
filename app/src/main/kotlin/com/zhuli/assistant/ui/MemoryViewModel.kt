@@ -34,6 +34,7 @@ import com.zhuli.assistant.memory.MemoryExtractionParser
 import com.zhuli.assistant.memory.MemoryExtractionService
 import com.zhuli.assistant.memory.MemoryMessages
 import com.zhuli.assistant.memory.MemoryRetrievalService
+import com.zhuli.assistant.memory.MemoryApiAccessPolicy
 import com.zhuli.assistant.memory.MemoryTombstoneRule
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -144,6 +145,11 @@ class MemoryViewModel(private val container: AppContainer) : ViewModel() {
                         },
                     )
                     val repo = memoryRepository!!
+                    val apiAccessPolicy = MemoryApiAccessPolicy(
+                        memoryRepository = repo,
+                        sourceRepository = ready.sources,
+                        dataSourceConfig = ready.dataSourceConfig,
+                    )
                     extractionService = MemoryExtractionService(
                         chatClient = container.chatClient,
                         memoryRepository = repo,
@@ -152,6 +158,7 @@ class MemoryViewModel(private val container: AppContainer) : ViewModel() {
                         diagnostics = ready.diagnostics,
                         usage = ready.usage,
                         settings = ready.settings,
+                        dataSourceConfig = ready.dataSourceConfig,
                     )
                     embeddingService = EmbeddingIndexService(
                         embeddingClient = embeddingClient!!,
@@ -159,6 +166,7 @@ class MemoryViewModel(private val container: AppContainer) : ViewModel() {
                         providerRepository = ready.providers,
                         usage = ready.usage,
                         diagnostics = ready.diagnostics,
+                        apiAccessPolicy = apiAccessPolicy,
                     )
                     retrievalService = MemoryRetrievalService(
                         memoryRepository = repo,

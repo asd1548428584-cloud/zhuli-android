@@ -36,10 +36,17 @@ class MainNavigationTest {
 
         composeRule.onNodeWithTag("tab_settings").performClick()
         composeRule.onNodeWithTag("screen_settings").assertExists()
-        composeRule.waitUntil(timeoutMillis = 10_000) {
-            composeRule.onAllNodesWithTag("provider_settings").fetchSemanticsNodes().isNotEmpty()
+        composeRule.waitUntil(timeoutMillis = 20_000) {
+            composeRule.onAllNodesWithTag("settings_home").fetchSemanticsNodes().isNotEmpty()
         }
-        composeRule.onNodeWithTag("screen_settings")
+        // 新设置中心按类别拆分：先进入「通用与外观」，再改主题。
+        composeRule.onNodeWithTag("settings_home")
+            .performScrollToNode(hasTestTag("settings_hub_general"))
+        composeRule.onNodeWithTag("settings_hub_general").performClick()
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            composeRule.onAllNodesWithTag("settings_page_general").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("settings_page_general")
             .performScrollToNode(hasTestTag("setting_appearance.theme"))
         composeRule.onNodeWithTag("setting_appearance.theme_DARK").performClick()
         composeRule.waitUntil(timeoutMillis = 10_000) {
@@ -50,6 +57,27 @@ class MainNavigationTest {
         composeRule.waitUntil(timeoutMillis = 10_000) {
             composeRule.onAllNodesWithText("当前值：SYSTEM", substring = true)
                 .fetchSemanticsNodes().isNotEmpty()
+        }
+        // 返回设置中心，再进入数据与权限、网页与搜索、隐私与 DLP 页面确认不崩溃。
+        composeRule.onNodeWithTag("settings_back").performClick()
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            composeRule.onAllNodesWithTag("settings_home").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("settings_home")
+            .performScrollToNode(hasTestTag("settings_hub_web"))
+        composeRule.onNodeWithTag("settings_hub_web").performClick()
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            composeRule.onAllNodesWithTag("web_search_settings").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("settings_back").performClick()
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            composeRule.onAllNodesWithTag("settings_home").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("settings_home")
+            .performScrollToNode(hasTestTag("settings_hub_privacy"))
+        composeRule.onNodeWithTag("settings_hub_privacy").performClick()
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            composeRule.onAllNodesWithTag("privacy_dlp_info").fetchSemanticsNodes().isNotEmpty()
         }
     }
 }

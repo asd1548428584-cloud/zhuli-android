@@ -1,5 +1,10 @@
 package com.zhuli.assistant.ui.screens
 
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,18 +16,23 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.zhuli.assistant.core.data.repository.StoredMessageStatus
@@ -31,6 +41,8 @@ import com.zhuli.assistant.ui.AppUiState
 import com.zhuli.assistant.ui.AppViewModel
 import com.zhuli.assistant.ui.ChatMessageUi
 import com.zhuli.assistant.ui.ChatUiState
+import com.zhuli.assistant.ui.ChatWebPageUi
+import com.zhuli.assistant.ui.ChatWebSourceUi
 import com.zhuli.assistant.ui.components.InfoCardText
 
 @Composable
@@ -40,10 +52,14 @@ fun ChatScreen(
     onDraftChange: (String) -> Unit,
     onSend: () -> Unit,
     onCancel: () -> Unit,
+    onWebSearchToggle: (Boolean) -> Unit,
+    onDismissWebPage: () -> Unit,
+    onNewConversation: () -> Unit,
+    onSelectConversation: (String) -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxSize().testTag("screen_chat")) {
         if (!chatState.loading && appState.bootBlockedCode == null) {
-            ChatStatusHeader(chatState)
+            ChatStatusHeader(chatState, onNewConversation, onSelectConversation)
         }
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             when {
@@ -66,17 +82,21 @@ fun ChatScreen(
                     }
                 }
 
-                else -> ChatMessageList(chatState)
+                else -> ChatMessageList(chatState, onDismissWebPage)
             }
         }
         if (!chatState.loading && appState.bootBlockedCode == null) {
-            ChatComposer(chatState, onDraftChange, onSend, onCancel)
+            ChatComposer(chatState, onDraftChange, onSend, onCancel, onWebSearchToggle)
         }
     }
 }
 
 @Composable
-private fun ChatStatusHeader(state: ChatUiState) {
+private fun ChatStatusHeader(
+    state: ChatUiState,
+    onNewConversation: () -> Unit,
+    onSelectConversation: (String) -> Unit,
+) {
     Column(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
@@ -91,6 +111,39 @@ private fun ChatStatusHeader(state: ChatUiState) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.testTag("chat_budget"),
         )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(top = 4.dp),
+        ) {
+            OutlinedButton(
+                onClick = onNewConversation,
+                enabled = !state.streaming && !state.loading,
+                modifier = Modifier.testTag("chat_new_conversation"),
+            ) { Text("新对话") }
+            if (state.conversations.size > 1) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier
+                        .padding(start = 6.dp)
+                        .horizontalScroll(rememberScrollState()),
+                ) {
+                    state.conversations.take(10).forEach { conversation ->
+                        val label = if (conversation.title.length > 10) {
+                            conversation.title.take(10) + "…"
+                        } else {
+                            conversation.title
+                        }
+                        FilterChip(
+                            selected = conversation.id == state.currentConversationId,
+                            onClick = { onSelectConversation(conversation.id) },
+                            label = { Text(label) },
+                            enabled = !state.streaming,
+                            modifier = Modifier.testTag("chat_conversation_${conversation.id}"),
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -111,7 +164,7 @@ private fun budgetLine(state: ChatUiState): String {
 }
 
 @Composable
-private fun ChatMessageList(state: ChatUiState) {
+private fun ChatMessageList(state: ChatUiState, onDismissWebPage: () -> Unit) {
     LazyColumn(
         modifier = Modifier.fillMaxSize().testTag("chat_messages"),
         contentPadding = PaddingValues(16.dp),
@@ -121,9 +174,15 @@ private fun ChatMessageList(state: ChatUiState) {
             item {
                 InfoCardText(
                     title = "先配置一个云端 API Provider",
-                    text = "A1 不内置任何 API Key，也不会使用未配置的模型。请到「设置 → AI Provider」填写 Base URL、模型 ID 与 API Key；预算可在同一页设置（0 表示不限）。",
+                    text = "本应用不内置任何 API Key，也不会使用未配置的模型。请到「设置 → AI 与模型」填写 Base URL、模型 ID 与 API Key；预算可在同一页设置（0 表示不限）。",
                 )
             }
+        }
+        state.webPage?.let { page ->
+            item { ChatWebPagePreview(page, onDismissWebPage) }
+        }
+        if (state.webNotice != null || state.webError != null || state.webSources.isNotEmpty()) {
+            item { ChatWebSourcesCard(state) }
         }
         if (state.messages.isEmpty()) {
             item {
@@ -136,6 +195,79 @@ private fun ChatMessageList(state: ChatUiState) {
         items(state.messages, key = { it.id }) { message ->
             MessageBubble(message)
         }
+    }
+}
+
+@Composable
+private fun ChatWebPagePreview(page: ChatWebPageUi, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    Card(modifier = Modifier.fillMaxWidth().testTag("chat_web_page")) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Text("网页阅读预览", style = MaterialTheme.typography.titleSmall)
+            Spacer(Modifier.height(4.dp))
+            Text(page.title, style = MaterialTheme.typography.bodyMedium)
+            Text(
+                "${page.siteName ?: page.finalUrl} · ${page.charCount} 字 · 只读取文字",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                page.text.take(1_200) + if (page.text.length > 1_200) "…" else "",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = { openExternalUrl(context, page.finalUrl) }) { Text("打开原网页") }
+                TextButton(onClick = onDismiss, modifier = Modifier.testTag("chat_web_page_dismiss")) { Text("移除预览") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatWebSourcesCard(state: ChatUiState) {
+    val context = LocalContext.current
+    Card(modifier = Modifier.fillMaxWidth().testTag("chat_web_sources")) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            state.webNotice?.let { notice ->
+                Text(notice, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag("chat_web_notice"))
+            }
+            state.webError?.let { error ->
+                Text(error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("chat_web_error"))
+            }
+            state.webSources.take(6).forEachIndexed { index, source ->
+                ChatWebSourceRow(index + 1, source, context)
+            }
+            if (state.webSources.size > 6) {
+                Text("另有 ${state.webSources.size - 6} 条来源未展示", style = MaterialTheme.typography.labelSmall)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatWebSourceRow(index: Int, source: ChatWebSourceUi, context: Context) {
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).clickable {
+            openExternalUrl(context, source.url)
+        },
+    ) {
+        Text(
+            "[$index] ${source.title}" + (source.engine?.let { " · $it" } ?: ""),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.primary,
+        )
+        if (source.snippet.isNotBlank()) {
+            Text(source.snippet.take(160), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+private fun openExternalUrl(context: Context, url: String) {
+    runCatching {
+        context.startActivity(
+            Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
     }
 }
 
@@ -188,6 +320,7 @@ private fun ChatComposer(
     onDraftChange: (String) -> Unit,
     onSend: () -> Unit,
     onCancel: () -> Unit,
+    onWebSearchToggle: (Boolean) -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
         if (!state.providerReady) {
@@ -206,6 +339,30 @@ private fun ChatComposer(
                 color = MaterialTheme.colorScheme.error,
                 modifier = Modifier.padding(bottom = 4.dp).testTag("chat_error"),
             )
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            FilterChip(
+                selected = state.webSearchEnabled,
+                onClick = { onWebSearchToggle(!state.webSearchEnabled) },
+                label = { Text(if (state.webSearchEnabled) "联网搜索：开" else "联网搜索：关") },
+                enabled = !state.streaming,
+                modifier = Modifier.testTag("chat_web_search_toggle"),
+            )
+            if (state.webBusy) {
+                Text(
+                    "正在搜索/读取网页…",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(start = 8.dp).testTag("chat_web_busy"),
+                )
+            } else if (state.webError != null) {
+                Text(
+                    "联网搜索/阅读有提示",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(start = 8.dp),
+                )
+            }
         }
         Row(verticalAlignment = Alignment.Bottom) {
             OutlinedTextField(

@@ -44,8 +44,10 @@ class AppUsageReader(private val context: Context) {
     /**
      * PACKAGE_USAGE_STATS 是 AppOps 特殊权限：checkSelfPermission 通常为 DENIED，
      * 必须通过 AppOpsManager 检查实际授权状态。
+     *
+     * 公开给 app 层权限中心复用（SourceAccessManager），不引入 Android 依赖之外的逻辑。
      */
-    private fun isUsageStatsGranted(): Boolean {
+    fun isUsageStatsGranted(): Boolean {
         return try {
             val appOps = context.getSystemService(android.app.AppOpsManager::class.java)
             appOps != null &&

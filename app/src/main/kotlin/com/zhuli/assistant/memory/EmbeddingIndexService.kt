@@ -40,6 +40,7 @@ class EmbeddingIndexService(
     private val providerRepository: ProviderRepository,
     private val usage: UsageRepository,
     private val diagnostics: DiagnosticRepository,
+    private val apiAccessPolicy: MemoryApiAccessPolicy? = null,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     /** 重建结果：固定 code + 计数，不含正文。 */
@@ -81,8 +82,11 @@ class EmbeddingIndexService(
             return IndexOutcome(CODE_API_KEY_MISSING)
         }
 
-        val facts = memoryRepository.getFacts(includeInactive = false, limit = limit.coerceIn(1, 1000))
-        if (facts.isEmpty()) return IndexOutcome(CODE_NO_FACTS)
+        val rawFacts = memoryRepository.getFacts(includeInactive = false, limit = limit.coerceIn(1, 1000))
+        val facts = if (apiAccessPolicy == null) rawFacts else rawFacts.filter { apiAccessPolicy.isMemoryAllowed(it.id) }
+        if (facts.isEmpty()) {
+            return IndexOutcome(CODE_NO_FACTS, skippedCount = rawFacts.size)
+        }
 
         val modelId = embeddingModelId?.takeIf { it.isNotBlank() } ?: config.modelId
         var space: String? = null

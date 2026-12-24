@@ -86,22 +86,30 @@ class AppContainer(context: Context) {
             )
             if (id != null) {
                 notifyDataChanged()
-                appScope.launch {
-                    try {
-                        BackgroundJobRepository(ready.database.backgroundJobDao()).enqueue(
-                            BackgroundJobInput(
-                                jobType = JobType.BATCH_ANALYZE,
-                                notBefore = System.currentTimeMillis(),
-                                dedupeKey = "extract:$id",
-                                payloadJson = id,
-                            ),
-                        )
-                        BackgroundScheduler.scheduleImmediate(appContext)
-                    } catch (_: Exception) {
-                        // 入队失败不丢来源；下一次批量扫描/重试可再处理。
+                // 只有在用户明确允许该来源云端处理时，才把来源交给后台抽取。
+                // 抽取服务内部仍会再次校验，防止入队后用户关闭开关仍出网。
+                val apiAllowed = try {
+                    ready.dataSourceConfig.isApiAllowed(capture.sourceType.name)
+                } catch (_: Exception) {
+                    false
+                }
+                if (apiAllowed) {
+                    appScope.launch {
+                        try {
+                            BackgroundJobRepository(ready.database.backgroundJobDao()).enqueue(
+                                BackgroundJobInput(
+                                    jobType = JobType.BATCH_ANALYZE,
+                                    notBefore = System.currentTimeMillis(),
+                                    dedupeKey = "extract:$id",
+                                    payloadJson = id,
+                                ),
+                            )
+                            BackgroundScheduler.scheduleImmediate(appContext)
+                        } catch (_: Exception) {
+                            // 入队失败不丢来源；用户可在记忆页手动抽取。
+                        }
                     }
                 }
-                BackgroundScheduler.scheduleImmediate(appContext)
             }
             return id != null
         }

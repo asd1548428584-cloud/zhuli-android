@@ -14,6 +14,8 @@ object MemoryMessages {
         MemoryExtractionService.CODE_DAILY_LIMIT_REACHED -> "已达每日 API 预算上限，本地暂停抽取"
         MemoryExtractionService.CODE_MONTHLY_LIMIT_REACHED -> "已达每月 API 预算上限，本地暂停抽取"
         MemoryExtractionService.CODE_PER_TASK_LIMIT_REACHED -> "已达单任务模型调用上限"
+        MemoryExtractionService.CODE_API_PROCESSING_NOT_ALLOWED ->
+            "该来源的「允许云端 API 处理」已关闭，未发送任何内容；请在设置的数据来源中开启后再试"
         MemoryExtractionService.CODE_PRIVACY_BLOCKED -> "本地隐私门已阻断：来源含密码、验证码、API Key 等硬红线内容"
         MemoryExtractionParser.CODE_INVALID_MODEL_OUTPUT -> "模型输出不是合法的结构化 JSON，未写入任何记忆"
         else -> "抽取失败：$code"

@@ -11,16 +11,24 @@ import com.zhuli.assistant.core.data.repository.ExperienceKind
 import com.zhuli.assistant.core.data.repository.ExperienceStatus
 import com.zhuli.assistant.core.data.repository.LearnedExperienceRecord
 import com.zhuli.assistant.core.data.repository.LearnedExperienceRepository
+import com.zhuli.assistant.core.data.repository.MemoryRepository
 import com.zhuli.assistant.core.data.repository.ProposalStatus
 import com.zhuli.assistant.core.data.repository.SkillRecord
 import com.zhuli.assistant.core.data.repository.SkillRepository
 import com.zhuli.assistant.core.data.repository.SkillRevisionRecord
 import com.zhuli.assistant.core.data.repository.SkillStateValue
 import com.zhuli.assistant.di.AppContainer
+import com.zhuli.assistant.core.brief.BriefKind
+import com.zhuli.assistant.learning.BriefAiPolicy
+import com.zhuli.assistant.learning.BriefAiService
+import com.zhuli.assistant.learning.BriefHistoryEntry
+import com.zhuli.assistant.learning.BriefHistoryStore
 import com.zhuli.assistant.learning.BriefService
+import com.zhuli.assistant.learning.BriefSource
 import com.zhuli.assistant.learning.LearningInputValidator
 import com.zhuli.assistant.learning.SkillImportParser
 import com.zhuli.assistant.learning.SkillRollbackPolicy
+import com.zhuli.assistant.memory.MemoryApiAccessPolicy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -28,6 +36,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.UUID
 
 /** 经验/常用指令卡片投影。 */
@@ -75,6 +84,8 @@ data class LearningUiState(
     val unavailableReason: String? = null,
     val briefText: String? = null,
     val briefBusy: Boolean = false,
+    val briefSourceNote: String? = null,
+    val briefs: List<BriefHistoryEntry> = emptyList(),
     val experiences: List<ExperienceUi> = emptyList(),
     val skills: List<SkillUi> = emptyList(),
     val proposals: List<ProposalUi> = emptyList(),
@@ -84,10 +95,13 @@ data class LearningUiState(
 )
 
 /**
- * A9/A10 学习接入层 ViewModel：简报、经验/常用指令、技能草稿/版本/回滚、进化提案。
- * 全部写操作本地完成；不调用模型、不自动批准高风险技能。
+ * A9/A10 学习接入层 ViewModel：简报（AI 生成 + 本地降级 + 历史）、经验/常用指令、
+ * 技能草稿/版本/回滚、进化提案。高风险技能不自动批准。
  */
-class LearningViewModel(private val container: AppContainer) : ViewModel() {
+class LearningViewModel(
+    private val container: AppContainer,
+    private val filesDir: File,
+) : ViewModel() {
     private val _uiState = MutableStateFlow(LearningUiState())
     val uiState: StateFlow<LearningUiState> = _uiState.asStateFlow()
 
@@ -96,6 +110,7 @@ class LearningViewModel(private val container: AppContainer) : ViewModel() {
     private var experienceRepository: LearnedExperienceRepository? = null
     private var proposalRepository: EvolutionProposalRepository? = null
     private val briefService = BriefService()
+    private val briefHistoryStore = BriefHistoryStore(File(filesDir, BRIEF_HISTORY_FILE_NAME))
 
     init {
         viewModelScope.launch {
@@ -126,17 +141,80 @@ class LearningViewModel(private val container: AppContainer) : ViewModel() {
                 refreshAll(ready)
             }
         }
+        viewModelScope.launch {
+            val loaded = withContext(Dispatchers.IO) { briefHistoryStore.load() }
+            _uiState.update { it.copy(briefs = loaded) }
+        }
     }
 
     // ---- 简报 ----
 
-    fun generateBrief() {
+    /** 生成今日简报：优先 AI，无 Provider/Key/预算/API 错误/隐私阻断时降级本地模板。 */
+    fun generateDaily() = generateBrief(BriefKind.DAILY)
+
+    /** 生成本周简报：统计口径为本周一 0 点至今。 */
+    fun generateWeekly() = generateBrief(BriefKind.WEEKLY)
+
+    fun generateBrief(kind: BriefKind) {
         val ready = handle ?: return
         if (_uiState.value.briefBusy || _uiState.value.busy) return
         _uiState.update { it.copy(briefBusy = true, message = null) }
         viewModelScope.launch {
-            val text = withContext(Dispatchers.IO) { briefService.generateDaily(ready) }
-            _uiState.update { it.copy(briefBusy = false, briefText = text, message = "今日简报已生成") }
+            val result = withContext(Dispatchers.IO) {
+                BriefAiService(
+                    chatClient = container.chatClient,
+                    providerRepository = ready.providers,
+                    usage = ready.usage,
+                    settings = ready.settings,
+                    diagnostics = ready.diagnostics,
+                    briefService = briefService,
+                    memoryApiAccess = MemoryApiAccessPolicy(
+                        memoryRepository = MemoryRepository(
+                            candidateDao = ready.database.memoryCandidateDao(),
+                            factDao = ready.database.memoryFactDao(),
+                            evidenceDao = ready.database.memoryEvidenceDao(),
+                            relationDao = ready.database.memoryRelationDao(),
+                            entityDao = ready.database.memoryEntityDao(),
+                            revisionDao = ready.database.memoryRevisionDao(),
+                            embeddingDao = ready.database.memoryEmbeddingDao(),
+                        ),
+                        sourceRepository = ready.sources,
+                        dataSourceConfig = ready.dataSourceConfig,
+                    ),
+                ).generate(kind, ready)
+            }
+            withContext(Dispatchers.IO) {
+                briefHistoryStore.append(
+                    BriefHistoryEntry(
+                        kind = kind.name,
+                        text = result.text,
+                        source = result.source.name,
+                        label = result.label,
+                        createdAt = result.createdAt,
+                    ),
+                )
+            }
+            val briefs = withContext(Dispatchers.IO) { briefHistoryStore.load() }
+            _uiState.update {
+                it.copy(
+                    briefBusy = false,
+                    briefText = result.text,
+                    briefSourceNote = result.label,
+                    briefs = briefs,
+                    message = if (result.source == BriefSource.AI) {
+                        "简报已生成（AI）"
+                    } else {
+                        "简报已用本地模板生成（原因：${BriefAiPolicy.fallbackReason(result.errorCode ?: "")}）"
+                    },
+                )
+            }
+        }
+    }
+
+    fun clearBriefHistory() {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { briefHistoryStore.clear() }
+            _uiState.update { it.copy(briefs = emptyList(), message = "历史已清空") }
         }
     }
 
@@ -467,4 +545,8 @@ class LearningViewModel(private val container: AppContainer) : ViewModel() {
         val skills: List<SkillUi>,
         val proposals: List<ProposalUi>,
     )
+
+    companion object {
+        private const val BRIEF_HISTORY_FILE_NAME: String = "brief-history.json"
+    }
 }

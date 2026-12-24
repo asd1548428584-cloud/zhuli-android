@@ -30,6 +30,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.zhuli.assistant.ZhuliApplication
 import com.zhuli.assistant.core.data.repository.ExperienceKind
+import com.zhuli.assistant.learning.BriefHistoryEntry
 import com.zhuli.assistant.ui.ExperienceUi
 import com.zhuli.assistant.ui.LearningUiState
 import com.zhuli.assistant.ui.LearningViewModel
@@ -38,13 +39,13 @@ import com.zhuli.assistant.ui.SkillUi
 
 /**
  * A9/A10 学习接入区（自包含容器获取；供设置页插入）。
- * 简报、经验/常用指令、技能草稿/版本/回滚、进化提案；不自动批准高风险技能。
+ * 简报（AI 生成/本地降级/历史）、经验/常用指令、技能草稿/版本/回滚、进化提案；不自动批准高风险技能。
  */
 @Composable
 fun LearningSection() {
     val context = LocalContext.current
     val app = context.applicationContext as ZhuliApplication
-    val vm: LearningViewModel = viewModel { LearningViewModel(app.container) }
+    val vm: LearningViewModel = viewModel { LearningViewModel(app.container, app.filesDir) }
     val state by vm.uiState.collectAsStateWithLifecycle()
 
     Card(modifier = Modifier.fillMaxWidth().testTag("learning_section")) {
@@ -71,27 +72,79 @@ fun LearningSection() {
 
 @Composable
 private fun BriefCard(vm: LearningViewModel, state: LearningUiState) {
-    Text("今日简报", style = MaterialTheme.typography.titleSmall)
+    Text("今日 / 本周简报", style = MaterialTheme.typography.titleSmall)
     Spacer(Modifier.height(4.dp))
     Text(
-        "全部来自本地统计，不调用模型；空数据不会编造。",
+        "优先调用 API 生成；未配置 API、离线、预算限制或出网阻断时自动使用本地模板，并标注原因。",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
     Spacer(Modifier.height(8.dp))
-    Button(
-        onClick = vm::generateBrief,
-        enabled = !state.briefBusy && !state.busy,
-        modifier = Modifier.testTag("learning_brief_button"),
-    ) {
-        Text(if (state.briefBusy) "生成中…" else "生成今日简报")
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(
+            onClick = vm::generateDaily,
+            enabled = !state.briefBusy && !state.busy,
+            modifier = Modifier.weight(1f).testTag("learning_brief_daily_button"),
+        ) {
+            Text(if (state.briefBusy) "生成中…" else "AI 今日简报")
+        }
+        Button(
+            onClick = vm::generateWeekly,
+            enabled = !state.briefBusy && !state.busy,
+            modifier = Modifier.weight(1f).testTag("learning_brief_weekly_button"),
+        ) {
+            Text(if (state.briefBusy) "生成中…" else "AI 本周简报")
+        }
     }
     Spacer(Modifier.height(8.dp))
+    state.briefSourceNote?.let { note ->
+        Text(
+            note,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.testTag("learning_brief_source").padding(bottom = 4.dp),
+        )
+    }
     Text(
         state.briefText ?: "尚未生成简报。",
         style = MaterialTheme.typography.bodyMedium,
-        modifier = Modifier.testTag("learning_brief_text"),
+        modifier = Modifier
+            .testTag("learning_brief_text")
+            .height(240.dp)
+            .verticalScroll(rememberScrollState())
+            .padding(bottom = 4.dp),
     )
+    Spacer(Modifier.height(8.dp))
+    Text("历史简报（最多 30 条）", style = MaterialTheme.typography.labelLarge)
+    Column(Modifier.testTag("learning_brief_list")) {
+        if (state.briefs.isEmpty()) {
+            Text("暂无历史简报。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        state.briefs.take(30).forEach { entry: BriefHistoryEntry ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("learning_brief_history_${entry.createdAt}")
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "${entry.kindLabel} · ${entry.sourceLabel} · ${entry.preview}",
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+    if (state.briefs.isNotEmpty()) {
+        TextButton(
+            onClick = vm::clearBriefHistory,
+            enabled = !state.busy,
+            modifier = Modifier.testTag("learning_brief_clear"),
+        ) {
+            Text("清空历史")
+        }
+    }
     Spacer(Modifier.height(12.dp))
 }
 

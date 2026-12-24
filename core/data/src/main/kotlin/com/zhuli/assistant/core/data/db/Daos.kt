@@ -80,6 +80,9 @@ interface ConversationDao {
     @Query("SELECT * FROM conversation ORDER BY updatedAt DESC, id DESC LIMIT 1")
     suspend fun latest(): ConversationEntity?
 
+    @Query("SELECT * FROM conversation ORDER BY updatedAt DESC, id DESC LIMIT :limit")
+    suspend fun recent(limit: Int): List<ConversationEntity>
+
     @Query("SELECT * FROM conversation WHERE id = :id")
     suspend fun get(id: String): ConversationEntity?
 

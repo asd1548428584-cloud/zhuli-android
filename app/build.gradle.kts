@@ -11,10 +11,10 @@ android {
         applicationId = "com.zhuli.assistant"
         minSdk = 28
         targetSdk = 37
-    versionCode = 3
-    versionName = "1.0.0"
+    versionCode = 4
+    versionName = "1.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-    buildConfigField("String", "BUILD_STAGE", "\"1.0\"")
+    buildConfigField("String", "BUILD_STAGE", "\"1.1\"")
     }
 
     buildTypes {
@@ -70,6 +70,8 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.androidx.work.ktx)
     implementation(libs.kotlinx.serialization.json)
+    implementation(libs.okhttp)
+    implementation(libs.jsoup)
 
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.tooling.preview)
@@ -79,6 +81,7 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.truth)
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.okhttp.mockwebserver)
 
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
