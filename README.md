@@ -62,6 +62,7 @@ A4/A5 记忆/Embedding、A6 后台 WorkManager、A7/A8 Agent 工具与审批、A
 | Debug APK | `1.1.0` (versionCode 4)，45,741,802 字节，SHA-256 `67AC9021F4D5E3D2FA391C4C21976D6868A62D98C6B986EA940372EBB4312425` |
 
 详细记录、模拟器手工验收和未验证边界见 `docs/evidence/1.1-验证记录.md`；模拟器手工验收仅在 API36 上执行，最终代码的自动化矩阵三台都通过。
+GitHub Actions CI run **`51601953796`**（commit `61d3eb3`）已 **success**。
 
 ## 模块结构
 
