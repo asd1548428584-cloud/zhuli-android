@@ -57,6 +57,9 @@ class AppContainer(context: Context) {
     /** B7：应用私有目录（简报历史等加密文件落盘用）。 */
     fun filesDir(): java.io.File = appContext.filesDir
 
+    /** A10：暴露应用 Context 供构建只读工具注册表（日历等工具需要 Context）。 */
+    fun appContext(): Context = appContext
+
     val settingsRegistry: SettingsRegistry = SettingsRegistry()
     val capabilityRegistry: CapabilityRegistry = CapabilityRegistry()
     val secretStore: SecretStore = KeystoreSecretStore(appContext)

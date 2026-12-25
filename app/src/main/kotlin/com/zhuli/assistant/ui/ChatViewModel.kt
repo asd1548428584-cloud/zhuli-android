@@ -18,6 +18,16 @@ import com.zhuli.assistant.core.ai.ProviderErrorKind
 import com.zhuli.assistant.core.ai.ProviderException
 import com.zhuli.assistant.core.ai.OpenAiCompatibleEmbeddingClient
 import com.zhuli.assistant.core.ai.TokenEstimator
+import com.zhuli.assistant.core.ai.ToolCall
+import com.zhuli.assistant.core.ai.ToolDefinition
+import com.zhuli.assistant.agent.AgentToolRegistry
+import com.zhuli.assistant.agent.buildAgentToolRegistry
+import com.zhuli.assistant.core.data.repository.ReminderRepository
+import com.zhuli.assistant.core.model.policy.RiskLevel
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
 import com.zhuli.assistant.core.data.repository.StoredMessage
 import com.zhuli.assistant.core.data.repository.StoredMessageStatus
 import com.zhuli.assistant.core.data.repository.StoredRole
@@ -107,6 +117,9 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     private var streamingJob: Job? = null
     private var memoryRetrievalService: MemoryRetrievalService? = null
     private var memoryApiAccessPolicy: MemoryApiAccessPolicy? = null
+    /** A10：Chat 与 Agent 共用的工具注册表；聊天中只自主执行只读 R0 工具，写操作一律不自动执行。 */
+    private var toolRegistry: AgentToolRegistry? = null
+    private val maxToolRounds = 4
     private val webSearchService = WebSearchService()
     private val webPageReader = WebPageReader()
 
@@ -149,6 +162,13 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                         providerRepository = ready.providers,
                         diagnostics = ready.diagnostics,
                     )
+                    toolRegistry = runCatching {
+                        buildAgentToolRegistry(
+                            container.appContext(),
+                            memoryRepo,
+                            ReminderRepository(ready.database.reminderDao()),
+                        )
+                    }.getOrNull()
                     withContext(Dispatchers.IO) { ready.conversations.recoverInterrupted() }
                     loadConversation(ready)
                     refreshProviderAndBudget(ready)
@@ -441,56 +461,101 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             webContext?.usedPage == true -> EgressPurpose.PAGE_READ
             else -> EgressPurpose.CHAT
         }
-        val request = ChatRequest(
-            requestId = prep.requestId,
-            providerId = prep.config.id,
-            modelId = prep.config.modelId,
-            baseUrl = prep.config.baseUrl,
-            messages = memoryContext + listOfNotNull(
-                webContext?.systemText?.let { ChatMessage(ChatRole.SYSTEM, it) },
-            ) + prep.history,
-            temperature = 0.7,
-            maxOutputTokens = 1024,
-            timeoutMillis = 90_000,
-            purpose = egressPurpose.name,
-            egress = EgressRequestOptions(
-                purpose = egressPurpose,
-                consent = EgressConsent(allowedPurposes = setOf(egressPurpose)),
-                dataClass = DataClass.D2_SENSITIVE_PERSONAL,
-            ),
+        val egress = EgressRequestOptions(
+            purpose = egressPurpose,
+            consent = EgressConsent(allowedPurposes = setOf(egressPurpose)),
+            dataClass = DataClass.D2_SENSITIVE_PERSONAL,
         )
+        val registry = toolRegistry
+        // A10：仅把只读 R0 工具暴露给聊天模型；写工具（R2）一律不在聊天里自主执行。
+        val toolDefs = registry?.allDescriptors()
+            ?.filter { it.riskLevel == RiskLevel.R0 }
+            ?.map {
+                ToolDefinition(
+                    name = it.toolId,
+                    description = it.description,
+                    parametersJsonSchema = it.inputJsonSchema.toString(),
+                )
+            }
+            .orEmpty()
+        val conversationMessages = (memoryContext + listOfNotNull(
+            webContext?.systemText?.let { ChatMessage(ChatRole.SYSTEM, it) },
+        ) + prep.history).toMutableList()
         var accumulated = ""
         var usage: ChatUsage? = null
         var errorKind: ProviderErrorKind? = null
         var cancelled = false
-        try {
-            container.chatClient.stream(request, prep.apiKey).collect { event ->
-                when (event) {
-                    is ChatStreamEvent.Delta -> {
-                        accumulated += event.text
-                        updateMessageUi(prep.assistantMessage.id, accumulated, StoredMessageStatus.STREAMING, null)
-                        withContext(Dispatchers.IO) {
-                            ready.conversations.updateAssistantMessage(
-                                prep.assistantMessage.id,
-                                accumulated,
-                                StoredMessageStatus.STREAMING,
-                            )
+        val rounds = if (toolDefs.isEmpty() || registry == null) 1 else maxToolRounds
+        var round = 0
+        while (round < rounds) {
+            round++
+            val request = ChatRequest(
+                requestId = prep.requestId,
+                providerId = prep.config.id,
+                modelId = prep.config.modelId,
+                baseUrl = prep.config.baseUrl,
+                messages = conversationMessages,
+                tools = toolDefs,
+                temperature = 0.7,
+                maxOutputTokens = 1024,
+                timeoutMillis = 90_000,
+                purpose = egressPurpose.name,
+                egress = egress,
+            )
+            val toolAcc = sortedMapOf<Int, ToolCallAccumulator>()
+            try {
+                container.chatClient.stream(request, prep.apiKey).collect { event ->
+                    when (event) {
+                        is ChatStreamEvent.Delta -> {
+                            accumulated += event.text
+                            updateMessageUi(prep.assistantMessage.id, accumulated, StoredMessageStatus.STREAMING, null)
+                            withContext(Dispatchers.IO) {
+                                ready.conversations.updateAssistantMessage(
+                                    prep.assistantMessage.id,
+                                    accumulated,
+                                    StoredMessageStatus.STREAMING,
+                                )
+                            }
                         }
-                    }
 
-                    is ChatStreamEvent.ToolCallDelta -> {
-                        // A1 的聊天 UI 只消费文本；工具调用声明已解析，执行在 A7 才接入。
-                    }
+                        is ChatStreamEvent.ToolCallDelta -> {
+                            val acc = toolAcc.getOrPut(event.index) { ToolCallAccumulator() }
+                            event.id?.takeIf { it.isNotEmpty() }?.let { acc.id = it }
+                            event.name?.takeIf { it.isNotEmpty() }?.let { acc.name = it }
+                            event.argumentsDelta?.let { acc.arguments.append(it) }
+                        }
 
-                    is ChatStreamEvent.Completed -> usage = event.usage
+                        is ChatStreamEvent.Completed -> usage = event.usage
+                    }
                 }
+            } catch (_: CancellationException) {
+                cancelled = true
+            } catch (e: ProviderException) {
+                errorKind = e.kind
+            } catch (_: Exception) {
+                errorKind = ProviderErrorKind.INVALID_RESPONSE
             }
-        } catch (_: CancellationException) {
-            cancelled = true
-        } catch (e: ProviderException) {
-            errorKind = e.kind
-        } catch (_: Exception) {
-            errorKind = ProviderErrorKind.INVALID_RESPONSE
+            if (cancelled || errorKind != null || registry == null) break
+            val calls = toolAcc.values
+                .filter { it.id.isNotEmpty() && it.name.isNotEmpty() }
+                .map { ToolCall(id = it.id, name = it.name, argumentsJson = it.arguments.toString()) }
+            if (calls.isEmpty()) break
+            // 回填 assistant(tool_calls) + tool(result) 消息后再次请求，得到最终回答。
+            conversationMessages += ChatMessage(role = ChatRole.ASSISTANT, content = "", toolCalls = calls)
+            for (call in calls) {
+                val descriptor = registry.descriptorOf(call.name)
+                val content = if (descriptor != null && descriptor.riskLevel == RiskLevel.R0) {
+                    val result = runCatching { registry.execute(call.name, parseToolArgs(call.argumentsJson)) }.getOrNull()
+                    when {
+                        result == null -> "工具执行失败"
+                        result.ok -> result.summary
+                        else -> "工具错误：${result.code ?: "TOOL_FAILED"}"
+                    }
+                } else {
+                    "该工具需审批或未注册，已跳过（无副作用）"
+                }
+                conversationMessages += ChatMessage(role = ChatRole.TOOL, content = content, toolCallId = call.id)
+            }
         }
 
         val finalStatus = when {
@@ -570,6 +635,23 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         refreshConversationList(ready)
         refreshProviderAndBudget(ready)
         container.notifyDataChanged()
+    }
+
+    /** A10：流式 tool_calls 分片聚合器（按 index 合并 id/name/arguments 增量）。 */
+    private class ToolCallAccumulator {
+        var id: String = ""
+        var name: String = ""
+        val arguments = StringBuilder()
+    }
+
+    /** 解析工具参数 JSON（取字符串值用于工具入参；非字符串转字符串）。 */
+    private fun parseToolArgs(jsonText: String): Map<String, String> {
+        if (jsonText.isBlank()) return emptyMap()
+        return runCatching {
+            Json.parseToJsonElement(jsonText).jsonObject.mapNotNull { (key, value) ->
+                (value as? JsonPrimitive)?.let { key to (it.contentOrNull ?: it.content) }
+            }.toMap()
+        }.getOrDefault(emptyMap())
     }
 
     private fun updateMessageUi(messageId: String, content: String, status: String, errorCode: String?) {
