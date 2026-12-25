@@ -111,8 +111,10 @@ class MemoryRepository(
         false
     }
 
-    /** 物理删除事实及其证据/修订（墓碑之后的真正清理，需用户二次确认）。 */
+    /** 物理删除事实及其证据/修订/向量索引（墓碑之后的真正清理，需用户二次确认）。 */
     suspend fun deleteFactPhysically(id: String) {
+        // A20：删除记忆必须同步清理 Embedding/证据/修订，避免残留索引可被检索复活。
+        embeddingDao.deleteForMemory(id)
         evidenceDao.deleteForMemory(id)
         revisionDao.deleteForMemory(id)
         factDao.delete(id)

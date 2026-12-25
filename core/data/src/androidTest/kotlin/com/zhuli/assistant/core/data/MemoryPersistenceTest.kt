@@ -208,10 +208,13 @@ class MemoryPersistenceTest {
                 createdAt = 1_000L,
             ),
         )
+        repo.putEmbedding("fact-4", "space-1", floatArrayOf(0.1f, 0.2f))
         repo.deleteFactPhysically("fact-4")
         assertThat(repo.getFact("fact-4")).isNull()
         assertThat(repo.evidenceFor("fact-4")).isEmpty()
         assertThat(repo.revisionsFor("fact-4")).isEmpty()
+        // A20：物理删除必须级联清理向量索引，避免残留 Embedding 被检索复活。
+        assertThat(repo.getEmbeddingsFor("fact-4")).isEmpty()
     }
 
     @Test
