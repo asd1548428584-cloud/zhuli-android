@@ -11,6 +11,8 @@ object JobType {
     const val EMBEDDING_REBUILD = "EMBEDDING_REBUILD"
     const val RETENTION_SWEEP = "RETENTION_SWEEP"
     const val BACKUP = "BACKUP"
+    const val DAILY_BRIEF = "DAILY_BRIEF"
+    const val WEEKLY_REPORT = "WEEKLY_REPORT"
 }
 
 /** 后台任务状态（§10.2）。 */

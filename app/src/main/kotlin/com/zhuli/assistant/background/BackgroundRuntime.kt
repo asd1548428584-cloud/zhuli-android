@@ -243,6 +243,8 @@ object BackgroundRuntime {
         JobType.EMBEDDING_REBUILD,
         JobType.RETENTION_SWEEP,
         JobType.BACKUP,
+        JobType.DAILY_BRIEF,
+        JobType.WEEKLY_REPORT,
     )
 
     private fun baseAttributes(job: BackgroundJobEntity): Map<String, String> = mapOf(
@@ -278,6 +280,34 @@ object BackgroundRuntime {
                 dedupeKey = dayKey,
             ),
         )
+    }
+
+    /** B7：按天/周幂等入队日报、周报任务（由周期 Worker 触发；无 Provider 时走本地模板）。 */
+    suspend fun ensureBriefScheduled(handle: AppContainer.Bootstrapped) {
+        val jobs = BackgroundJobRepository(handle.database.backgroundJobDao())
+        val now = System.currentTimeMillis()
+        val dayKey = now / 86_400_000L
+        runCatching {
+            jobs.enqueue(
+                BackgroundJobInput(
+                    jobType = JobType.DAILY_BRIEF,
+                    notBefore = now,
+                    priority = 5,
+                    dedupeKey = "brief-daily:$dayKey",
+                ),
+            )
+        }
+        val weekKey = now / (7L * 86_400_000L)
+        runCatching {
+            jobs.enqueue(
+                BackgroundJobInput(
+                    jobType = JobType.WEEKLY_REPORT,
+                    notBefore = now,
+                    priority = 6,
+                    dedupeKey = "brief-weekly:$weekKey",
+                ),
+            )
+        }
     }
 
     private object RetentionSweepHandler : JobHandler {

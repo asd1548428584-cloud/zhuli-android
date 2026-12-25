@@ -54,6 +54,9 @@ import java.util.concurrent.ConcurrentLinkedQueue
 class AppContainer(context: Context) {
     private val appContext: Context = context.applicationContext
 
+    /** B7：应用私有目录（简报历史等加密文件落盘用）。 */
+    fun filesDir(): java.io.File = appContext.filesDir
+
     val settingsRegistry: SettingsRegistry = SettingsRegistry()
     val capabilityRegistry: CapabilityRegistry = CapabilityRegistry()
     val secretStore: SecretStore = KeystoreSecretStore(appContext)

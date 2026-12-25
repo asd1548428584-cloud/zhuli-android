@@ -26,6 +26,8 @@ class ZhuliBackgroundWorker(context: Context, params: WorkerParameters) : Corout
         val outcome = withContext(Dispatchers.IO) { container.bootstrap() }
         return when (outcome) {
             is AppContainer.BootOutcome.Ready -> {
+                // B7：周期入队日报/周报（按天/周 dedupeKey 幂等），再由队列统一执行。
+                BackgroundRuntime.ensureBriefScheduled(outcome.handle)
                 BackgroundRuntime.processDueJobs(
                     handle = outcome.handle,
                     workerId = "wm-${runAttemptCount}",

@@ -6,6 +6,12 @@ import com.zhuli.assistant.core.data.repository.JobType
 import com.zhuli.assistant.core.data.repository.MemoryRepository
 import com.zhuli.assistant.core.model.secret.SecretStoreOutcome
 import com.zhuli.assistant.core.privacy.egress.EgressGateway
+import com.zhuli.assistant.core.brief.BriefKind
+import com.zhuli.assistant.learning.BriefService
+import com.zhuli.assistant.learning.BriefHistoryEntry
+import com.zhuli.assistant.learning.BriefHistoryStore
+import com.zhuli.assistant.learning.BriefHistoryCrypto
+import com.zhuli.assistant.learning.BriefSource
 import com.zhuli.assistant.di.AppContainer
 import com.zhuli.assistant.memory.EmbeddingIndexService
 import com.zhuli.assistant.memory.MemoryApiAccessPolicy
@@ -28,6 +34,8 @@ object AppJobHandlers {
     fun install(container: AppContainer) {
         BackgroundRuntime.Handlers.register(JobType.BATCH_ANALYZE, ExtractHandler(container))
         BackgroundRuntime.Handlers.register(JobType.EMBEDDING_REBUILD, EmbeddingHandler(container))
+        BackgroundRuntime.Handlers.register(JobType.DAILY_BRIEF, BriefHandler(container, weekly = false))
+        BackgroundRuntime.Handlers.register(JobType.WEEKLY_REPORT, BriefHandler(container, weekly = true))
     }
 
     private fun memoryRepository(handle: AppContainer.Bootstrapped) = MemoryRepository(
@@ -120,6 +128,42 @@ object AppJobHandlers {
 
                 else -> BackgroundRuntime.JobResult.RetryWait(outcome.code)
             }
+        }
+    }
+
+    private class BriefHandler(
+        private val container: AppContainer,
+        private val weekly: Boolean,
+    ) : BackgroundRuntime.JobHandler {
+        override suspend fun handle(
+            job: com.zhuli.assistant.core.data.db.BackgroundJobEntity,
+            context: BackgroundRuntime.JobContext,
+            reporter: BackgroundRuntime.JobProgressReporter,
+        ): BackgroundRuntime.JobResult {
+            val handle = (container.bootstrap() as? AppContainer.BootOutcome.Ready)?.handle
+                ?: return BackgroundRuntime.JobResult.RetryWait("BOOTSTRAP_NOT_READY")
+            reporter.report(0, 1, null)
+            val service = BriefService()
+            val kind = if (weekly) BriefKind.WEEKLY else BriefKind.DAILY
+            // 本地模板生成（不调用模型、不编造数字）；AI 润色在用户手动触发路径。
+            val text = service.composeLocal(kind, service.collect(kind, handle))
+            runCatching {
+                val store = BriefHistoryStore(
+                    java.io.File(container.filesDir(), "brief-history.json"),
+                    BriefHistoryCrypto.loadOrCreateKey(container.secretStore),
+                )
+                store.append(
+                    BriefHistoryEntry(
+                        kind = if (weekly) "WEEKLY" else "DAILY",
+                        text = text,
+                        source = BriefSource.LOCAL_FALLBACK.name,
+                        label = "定时生成（本地模板）",
+                        createdAt = System.currentTimeMillis(),
+                    ),
+                )
+            }
+            reporter.report(1, 1, null)
+            return BackgroundRuntime.JobResult.Success
         }
     }
 
