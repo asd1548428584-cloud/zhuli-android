@@ -21,6 +21,8 @@ object SourceTypes {
     const val CALL_LOG = "CALL_LOG"
     const val APP_USAGE = "APP_USAGE"
     const val FILE = "FILE"
+    /** 对话来源（用户在本应用内直接输入；仅用于自动记忆抽取，不进入采集 UI 枚举 ALL）。 */
+    const val CHAT = "CHAT"
 
     val ALL: List<String> = listOf(
         NOTIFICATION, SMS, SHARE, CALENDAR, LOCATION, HEALTH, CONTACTS, CALL_LOG, APP_USAGE, FILE,

@@ -69,7 +69,10 @@ object AppJobHandlers {
                 dataSourceConfig = handle.dataSourceConfig,
             )
             reporter.report(0, 1, sourceId)
-            val outcome = service.extractFromSource(sourceId, autoSave = false)
+            // A08：仅对“对话来源(CHAT)”走保守自动保存（用户本人明确陈述的低风险事实）；
+            // 外部采集来源仍只生成候选，需人工确认。
+            val isChatSource = handle.sources.get(sourceId)?.sourceType?.equals("CHAT", ignoreCase = true) == true
+            val outcome = service.extractFromSource(sourceId, autoSave = isChatSource)
             reporter.report(1, 1, sourceId)
             return when (outcome.code) {
                 MemoryExtractionService.CODE_OK -> BackgroundRuntime.JobResult.Success

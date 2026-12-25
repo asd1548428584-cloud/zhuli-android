@@ -25,8 +25,10 @@ class MemoryApiAccessPolicy(
             sourceRepository.get(ref.sourceId)?.sourceType
         }.toSet()
         if (capturedTypes.isNotEmpty()) {
-            // 有可追溯采集来源：只要一条来源允许即放行（保守程度与旧版记忆库兼容）。
-            return capturedTypes.any { dataSourceConfig.isApiAllowed(it) }
+            // 有可追溯采集来源：CHAT（用户本人输入）或任一允许的采集来源即放行。
+            return capturedTypes.any {
+                it.equals("CHAT", ignoreCase = true) || dataSourceConfig.isApiAllowed(it)
+            }
         }
         // 无可追溯采集来源：fail-closed。仅用户本人的事实可出网。
         val fact = memoryRepository.getFact(memoryId) ?: return false

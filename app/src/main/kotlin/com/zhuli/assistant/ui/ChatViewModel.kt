@@ -23,6 +23,11 @@ import com.zhuli.assistant.core.ai.ToolDefinition
 import com.zhuli.assistant.agent.AgentToolRegistry
 import com.zhuli.assistant.agent.buildAgentToolRegistry
 import com.zhuli.assistant.core.data.repository.ReminderRepository
+import com.zhuli.assistant.core.data.repository.BackgroundJobInput
+import com.zhuli.assistant.core.data.repository.BackgroundJobRepository
+import com.zhuli.assistant.core.data.repository.JobType
+import com.zhuli.assistant.core.data.repository.SourceInput
+import com.zhuli.assistant.core.data.repository.SourceTypes
 import com.zhuli.assistant.core.model.policy.RiskLevel
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
@@ -120,6 +125,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     /** A10：Chat 与 Agent 共用的工具注册表；聊天中只自主执行只读 R0 工具，写操作一律不自动执行。 */
     private var toolRegistry: AgentToolRegistry? = null
     private val maxToolRounds = 4
+    private val minChatMemoryChars = 6
     private val webSearchService = WebSearchService()
     private val webPageReader = WebPageReader()
 
@@ -620,6 +626,11 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             )
         }
         updateMessageUi(prep.assistantMessage.id, accumulated, finalStatus, finalErrorCode)
+        if (finalStatus == StoredMessageStatus.COMPLETE) {
+            withContext(Dispatchers.IO) {
+                runCatching { enqueueChatMemory(ready, prep.userMessage.id, prep.userMessage.content) }
+            }
+        }
         _uiState.update {
             it.copy(
                 streaming = false,
@@ -736,6 +747,40 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             }.awaitAll().filterNotNull().toMap()
         }
         return ChatWebContextBuilder.fromSearch(outcome, pages)
+    }
+
+    /**
+     * A08：对话结束后把用户本条消息作为 CHAT 来源幂等入库，并入队 BATCH_ANALYZE。
+     * 后台仅对 CHAT 来源走保守自动保存（仅用户本人明确陈述的低风险事实），预算门照常生效。
+     */
+    private suspend fun enqueueChatMemory(
+        handle: AppContainer.Bootstrapped,
+        userMessageId: String,
+        userText: String,
+    ) {
+        val text = userText.trim()
+        if (text.length < minChatMemoryChars) return
+        runCatching {
+            val sourceId = handle.sources.submit(
+                SourceInput(
+                    sourceType = SourceTypes.CHAT,
+                    sourceKey = "chat:$userMessageId",
+                    capturedAt = System.currentTimeMillis(),
+                    contentText = text,
+                    originPackage = "chat",
+                    privacyLevel = "D2",
+                ),
+            ) ?: return@runCatching
+            BackgroundJobRepository(handle.database.backgroundJobDao()).enqueue(
+                BackgroundJobInput(
+                    jobType = JobType.BATCH_ANALYZE,
+                    notBefore = System.currentTimeMillis(),
+                    priority = 20,
+                    dedupeKey = "extract:$sourceId",
+                    payloadJson = sourceId,
+                ),
+            )
+        }
     }
 
     /** A04：网页/搜索出网审计（仅元数据，无正文/查询原文，默认不上传）。 */

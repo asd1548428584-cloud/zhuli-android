@@ -18,6 +18,8 @@ class MemoryExtractionAccessPolicy(
 ) {
     suspend fun canProcess(source: SourceRecordEntity?): Boolean {
         if (source == null || source.deletedAt != null) return false
+        // 用户在应用内直接输入的对话内容已随聊天发往云端模型，其自动记忆抽取与聊天同等授权。
+        if (source.sourceType.equals("CHAT", ignoreCase = true)) return true
         return dataSourceConfig.isApiAllowed(source.sourceType)
     }
 }
