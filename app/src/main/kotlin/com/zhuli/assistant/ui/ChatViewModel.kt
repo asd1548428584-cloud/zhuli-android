@@ -416,7 +416,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         val pendingPage = _uiState.value.webPage
         val wantSearch = _uiState.value.webSearchEnabled
         val webContext = withContext(Dispatchers.IO) {
-            runCatching { buildWebContext(prep.userMessage.content, pendingPage, wantSearch) }.getOrNull()
+            runCatching { buildWebContext(ready, prep.userMessage.content, pendingPage, wantSearch) }.getOrNull()
         }
         if (webContext != null) {
             _uiState.update { state ->
@@ -669,6 +669,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     private suspend fun buildWebContext(
+        handle: AppContainer.Bootstrapped,
         userText: String,
         preview: ChatWebPageUi?,
         searchEnabled: Boolean,
@@ -688,7 +689,15 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         }
         val url = UrlExtractor.firstUrl(userText)
         if (url != null) {
-            return when (val result = webPageReader.read(url)) {
+            val result = webPageReader.read(url)
+            recordWebAudit(
+                handle = handle,
+                purpose = "PAGE_READ",
+                host = runCatching { java.net.URI(url).host }.getOrNull(),
+                allowed = result is PageReadResult.Success,
+                reason = (result as? PageReadResult.Failed)?.code,
+            )
+            return when (result) {
                 is PageReadResult.Success -> ChatWebContextBuilder.fromPage(result.page)
                 is PageReadResult.Failed -> ChatWebContext(
                     systemText = null,
@@ -702,17 +711,58 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         }
         if (!searchEnabled) return null
         val outcome = webSearchService.search(userText, maxResults = 6)
+        recordWebAudit(
+            handle = handle,
+            purpose = "WEB_SEARCH",
+            host = "search",
+            allowed = outcome.errorCode == null || outcome.hits.isNotEmpty(),
+            reason = outcome.errorCode,
+        )
         if (outcome.errorCode != null) return ChatWebContextBuilder.fromSearch(outcome)
         val topHits = outcome.hits.take(2)
         val pages: Map<String, WebPage> = coroutineScope {
             topHits.map { hit ->
                 async {
                     val result = runCatching { webPageReader.read(hit.url) }.getOrNull()
+                    recordWebAudit(
+                        handle = handle,
+                        purpose = "PAGE_READ",
+                        host = runCatching { java.net.URI(hit.url).host }.getOrNull(),
+                        allowed = result is PageReadResult.Success,
+                        reason = (result as? PageReadResult.Failed)?.code,
+                    )
                     if (result is PageReadResult.Success) hit.url to result.page else null
                 }
             }.awaitAll().filterNotNull().toMap()
         }
         return ChatWebContextBuilder.fromSearch(outcome, pages)
+    }
+
+    /** A04：网页/搜索出网审计（仅元数据，无正文/查询原文，默认不上传）。 */
+    private suspend fun recordWebAudit(
+        handle: AppContainer.Bootstrapped,
+        purpose: String,
+        host: String?,
+        allowed: Boolean,
+        reason: String?,
+    ) {
+        runCatching {
+            handle.outboundAudit.record(
+                requestId = "web-" + java.util.UUID.randomUUID().toString(),
+                providerId = "web",
+                modelId = host?.take(200) ?: "",
+                purpose = purpose,
+                dataClass = "D2_SENSITIVE_PERSONAL",
+                schema = "EMPTY_BODY",
+                sourceIds = emptySet(),
+                scannedStringFields = 0,
+                redactedStringFields = 0,
+                scannedBytes = 0,
+                attachmentCount = 0,
+                allowed = allowed,
+                blockedReason = reason,
+            )
+        }
     }
 
     private fun webErrorMessage(code: String, search: Boolean = false): String = when (code) {
