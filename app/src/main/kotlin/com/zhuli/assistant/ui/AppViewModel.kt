@@ -8,6 +8,10 @@ import com.zhuli.assistant.capability.AiCapabilityProvider
 import com.zhuli.assistant.capability.AppearanceCapabilityProvider
 import com.zhuli.assistant.core.ai.ConnectionTestResult
 import com.zhuli.assistant.core.ai.ProviderConfig
+import com.zhuli.assistant.core.data.repository.ApprovalRepository
+import com.zhuli.assistant.core.data.repository.BackgroundJobRepository
+import com.zhuli.assistant.core.data.repository.JobStatus
+import com.zhuli.assistant.core.data.repository.MemoryRepository
 import com.zhuli.assistant.core.data.repository.ProviderSaveResult
 import com.zhuli.assistant.core.data.repository.SettingEntry
 import com.zhuli.assistant.core.data.repository.SettingWriteResult
@@ -80,6 +84,20 @@ data class UsageUi(
     val monthlyLimitMicros: Long = 0L,
 )
 
+data class WorkbenchStatsUi(
+    val jobPending: Int = 0,
+    val jobRunning: Int = 0,
+    val jobPaused: Int = 0,
+    val jobRetryWait: Int = 0,
+    val jobSucceeded: Int = 0,
+    val jobFailed: Int = 0,
+    val memoryActiveFacts: Int = 0,
+    val pendingApprovals: Int = 0,
+    val blockedOutbound: Int = 0,
+) {
+    val queueTotal: Int get() = jobPending + jobRunning + jobPaused + jobRetryWait
+}
+
 data class AppUiState(
     val booting: Boolean = true,
     val bootBlockedCode: String? = null,
@@ -101,6 +119,8 @@ data class AppUiState(
     val notificationRules: List<NotificationSourceRuleEntity> = emptyList(),
     val recentAudits: List<OutboundAuditEntity> = emptyList(),
     val blockedAuditCount: Int = 0,
+    /** A19：工作台真实状态（队列/记忆/审批/出网阻断计数）。 */
+    val workbench: WorkbenchStatsUi = WorkbenchStatsUi(),
     /** 来源授权状态（权限中心展示；key=SourceTypes.*，不含 Drawable/Context）。 */
     val sourceAccess: Map<String, SourceAccessPolicy.SourceAccessInfo> = emptyMap(),
     /** 是否有来源同步进行中（防重入）。 */
@@ -509,6 +529,28 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
             val notificationRules = handle.notificationSources.all()
             val recentAudits = handle.outboundAudit.recent(8)
             val blockedAudits = handle.outboundAudit.blockedCount()
+            val jobCounts = BackgroundJobRepository(handle.database.backgroundJobDao()).countsByStatus()
+            val memoryActiveFacts = MemoryRepository(
+                candidateDao = handle.database.memoryCandidateDao(),
+                factDao = handle.database.memoryFactDao(),
+                evidenceDao = handle.database.memoryEvidenceDao(),
+                relationDao = handle.database.memoryRelationDao(),
+                entityDao = handle.database.memoryEntityDao(),
+                revisionDao = handle.database.memoryRevisionDao(),
+                embeddingDao = handle.database.memoryEmbeddingDao(),
+            ).getFacts(includeInactive = false, limit = 1000).size
+            val pendingApprovals = ApprovalRepository(handle.database.approvalDao()).listPending().size
+            val workbench = WorkbenchStatsUi(
+                jobPending = jobCounts[JobStatus.PENDING] ?: 0,
+                jobRunning = jobCounts[JobStatus.RUNNING] ?: 0,
+                jobPaused = jobCounts[JobStatus.PAUSED] ?: 0,
+                jobRetryWait = jobCounts[JobStatus.RETRY_WAIT] ?: 0,
+                jobSucceeded = jobCounts[JobStatus.SUCCEEDED] ?: 0,
+                jobFailed = jobCounts[JobStatus.FAILED] ?: 0,
+                memoryActiveFacts = memoryActiveFacts,
+                pendingApprovals = pendingApprovals,
+                blockedOutbound = blockedAudits,
+            )
             val provider = if (active == null) {
                 ProviderUi()
             } else {
@@ -547,6 +589,7 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
                 notificationRules = notificationRules,
                 recentAudits = recentAudits,
                 blockedAuditCount = blockedAudits,
+                workbench = workbench,
             )
         }
         _uiState.update {
@@ -563,6 +606,7 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
                 notificationRules = snapshot.notificationRules,
                 recentAudits = snapshot.recentAudits,
                 blockedAuditCount = snapshot.blockedAuditCount,
+                workbench = snapshot.workbench,
             )
         }
     }
@@ -579,6 +623,7 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
         val notificationRules: List<NotificationSourceRuleEntity>,
         val recentAudits: List<OutboundAuditEntity>,
         val blockedAuditCount: Int,
+        val workbench: WorkbenchStatsUi,
     )
 
     companion object {

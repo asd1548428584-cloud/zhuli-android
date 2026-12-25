@@ -31,6 +31,7 @@ import com.zhuli.assistant.ui.AppUiState
 import com.zhuli.assistant.ui.AppViewModel
 import com.zhuli.assistant.ui.ProbeState
 import com.zhuli.assistant.ui.UsageUi
+import com.zhuli.assistant.ui.WorkbenchStatsUi
 import com.zhuli.assistant.ui.AgentUiState
 import com.zhuli.assistant.ui.components.InfoCard
 import com.zhuli.assistant.ui.components.InfoCardText
@@ -120,6 +121,7 @@ fun WorkbenchScreen(
                 }
                 item { ProbeCard(state, onWriteProbe) }
                 item { UsageCard(state.usage) }
+                item { QueueStatusCard(state.workbench) }
                 item { AuditAndSourcesCard(state) }
                 item {
                     InfoCardText(
@@ -161,6 +163,27 @@ private fun UsageCard(usage: UsageUi) {
         } else {
             Text("尚无 API 请求记录", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+    }
+}
+
+@Composable
+private fun QueueStatusCard(stats: WorkbenchStatsUi) {
+    InfoCard(title = "后台队列与状态", modifier = Modifier.testTag("workbench_queue")) {
+        Text(
+            "队列：待处理 ${stats.jobPending} · 运行中 ${stats.jobRunning} · 重试等待 ${stats.jobRetryWait} · 暂停 ${stats.jobPaused}",
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        Text(
+            "累计成功 ${stats.jobSucceeded} · 失败 ${stats.jobFailed}",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "记忆事实 ${stats.memoryActiveFacts} · 待审批 ${stats.pendingApprovals} · 出网阻断 ${stats.blockedOutbound}",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
