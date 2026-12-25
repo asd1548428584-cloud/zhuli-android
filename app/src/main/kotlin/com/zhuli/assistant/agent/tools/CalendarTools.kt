@@ -100,6 +100,20 @@ class CreateCalendarEventTool(
             val uri = context.contentResolver.insert(CalendarContract.Events.CONTENT_URI, values)
                 ?: return AgentToolResult(ok = false, summary = "日历写入失败", code = "CALENDAR_INSERT_FAILED")
             val eventId = ContentUris.parseId(uri)
+            // A28/A42：写入后回读校验，确认事件确实存在且开始时间一致。
+            val verified = runCatching {
+                context.contentResolver.query(uri, arrayOf(CalendarContract.Events.DTSTART), null, null, null)?.use { c ->
+                    c.moveToFirst() && c.getLong(0) == begin
+                } ?: false
+            }.getOrDefault(false)
+            if (!verified) {
+                return AgentToolResult(
+                    ok = false,
+                    summary = "日历事件写入后回读校验失败",
+                    code = "VERIFY_FAILED",
+                    externalReference = eventId.toString(),
+                )
+            }
             AgentToolResult(
                 ok = true,
                 summary = "已创建日历事件「$title」",
@@ -152,7 +166,20 @@ class DeleteCalendarEventTool(
             val uri = ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, eventId)
             val deleted = context.contentResolver.delete(uri, null, null)
             if (deleted > 0) {
-                AgentToolResult(ok = true, summary = "已删除日历事件 #$eventId")
+                // A28/A42：删除后回读校验，确认事件确实不存在。
+                val stillExists = runCatching {
+                    context.contentResolver.query(uri, arrayOf(CalendarContract.Events._ID), null, null, null)?.use { it.moveToFirst() } ?: false
+                }.getOrDefault(true)
+                if (stillExists) {
+                    AgentToolResult(
+                        ok = false,
+                        summary = "日历事件删除后校验失败（仍然存在）",
+                        code = "VERIFY_FAILED",
+                        externalReference = eventId.toString(),
+                    )
+                } else {
+                    AgentToolResult(ok = true, summary = "已删除日历事件 #$eventId")
+                }
             } else {
                 AgentToolResult(ok = false, summary = "事件不存在或已被删除", code = "EVENT_NOT_FOUND")
             }

@@ -94,6 +94,16 @@ class CreateReminderTool(
                     externalRef = null,
                 ),
             )
+            // A28/A42：写入后回读校验，确认提醒确实持久化且触发时间一致。
+            val persisted = reminderRepository.get(reminderId.toString())
+            if (persisted == null || persisted.triggerAt != atEpochMillis) {
+                return AgentToolResult(
+                    ok = false,
+                    summary = "提醒写入后回读校验失败（未持久化或时间不一致）",
+                    code = "VERIFY_FAILED",
+                    externalReference = reminderId.toString(),
+                )
+            }
             val result = ReminderScheduler(context).schedule(reminderId, atEpochMillis, title)
             when (result) {
                 ScheduleResult.SCHEDULED_EXACT -> AgentToolResult(
