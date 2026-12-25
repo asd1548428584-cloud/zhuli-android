@@ -1,5 +1,7 @@
 package com.zhuli.assistant.learning
 
+import com.zhuli.assistant.agent.AgentToolIds
+
 /**
  * 技能 DSL JSON 导入校验（A10 / §9.3）。
  *
@@ -38,11 +40,14 @@ object SkillImportParser {
         ";", "&&", "||", "\${", "`", "new ", "class ",
     )
 
-    /** 当前已知工具白名单（保守 fail-closed；未列出的工具一律拒绝）。 */
+    /** 与 Agent 实际注册工具（AgentToolIds）保持单一事实来源；未列出的工具 fail-closed 拒绝。 */
     val KNOWN_TOOLS: Set<String> = setOf(
-        "calendar.read", "calendar.write", "todo.create", "todo.update", "todo.delete",
-        "note.create", "note.read", "reminder.create", "reminder.delete", "reminder.read",
-        "contact.lookup", "message.send", "file.read", "memory.search",
+        AgentToolIds.SEARCH_MEMORY,
+        AgentToolIds.LIST_REMINDERS,
+        AgentToolIds.LIST_CALENDAR,
+        AgentToolIds.CREATE_REMINDER,
+        AgentToolIds.CREATE_CALENDAR_EVENT,
+        AgentToolIds.DELETE_CALENDAR_EVENT,
     )
 
     sealed interface Result {

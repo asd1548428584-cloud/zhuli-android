@@ -11,9 +11,9 @@ class SkillImportParserTest {
               "description": "用于测试",
               "version": "1.0.0",
               "scope": "personal",
-              "requiredTools": ["calendar.read"],
+              "requiredTools": ["list_calendar"],
               "inputSchema": {"type": "object"},
-              "steps": [{"id":"s1","type":"TOOL_CALL","toolId":"calendar.read"}],
+              "steps": [{"id":"s1","type":"TOOL_CALL","toolId":"list_calendar"}],
               "limits": {"maxSteps": 10},
               "riskPolicy": {"maxRisk": "R1"},
               "testCases": [],
@@ -58,7 +58,7 @@ class SkillImportParserTest {
 
     @Test
     fun unregisteredToolIsRejected() {
-        val json = validSkill().replace("\"calendar.read\"", "\"shell.exec\"")
+        val json = validSkill().replace("\"list_calendar\"", "\"shell.exec\"")
         val result = SkillImportParser.parse(json)
         assertThat((result as SkillImportParser.Result.Rejected).errors.any { it.startsWith("TOOL_NOT_REGISTERED:") }).isTrue()
     }
@@ -66,7 +66,7 @@ class SkillImportParserTest {
     @Test
     fun forbiddenConditionConstructIsRejected() {
         val json = validSkill().replace(
-            "\"steps\": [{\"id\":\"s1\",\"type\":\"TOOL_CALL\",\"toolId\":\"calendar.read\"}],",
+            "\"steps\": [{\"id\":\"s1\",\"type\":\"TOOL_CALL\",\"toolId\":\"list_calendar\"}],",
             "\"steps\": [{\"id\":\"s1\",\"type\":\"CONDITION\",\"condition\":\"eval('payload')\"}],",
         )
         val result = SkillImportParser.parse(json)
@@ -77,7 +77,7 @@ class SkillImportParserTest {
     @Test
     fun templateBadVariableIsRejected() {
         val json = validSkill().replace(
-            "\"steps\": [{\"id\":\"s1\",\"type\":\"TOOL_CALL\",\"toolId\":\"calendar.read\"}],",
+            "\"steps\": [{\"id\":\"s1\",\"type\":\"TOOL_CALL\",\"toolId\":\"list_calendar\"}],",
             "\"steps\": [{\"id\":\"s1\",\"type\":\"TEXT_TEMPLATE\",\"template\":\"{{secret.token}}\"}],",
         )
         val result = SkillImportParser.parse(json)
@@ -101,10 +101,18 @@ class SkillImportParserTest {
     @Test
     fun missingStepsIsRejected() {
         val json = validSkill().replace(
-            "\"steps\": [{\"id\":\"s1\",\"type\":\"TOOL_CALL\",\"toolId\":\"calendar.read\"}],",
+            "\"steps\": [{\"id\":\"s1\",\"type\":\"TOOL_CALL\",\"toolId\":\"list_calendar\"}],",
             "",
         )
         val result = SkillImportParser.parse(json)
         assertThat((result as SkillImportParser.Result.Rejected).errors).contains("EMPTY_SKILL_STEPS")
+    }
+
+    @Test
+    fun legacyDotStyleToolIdIsRejected() {
+        // B6：点分旧式工具 ID（calendar.read）不再是合法工具，必须 fail-closed。
+        val json = validSkill().replace("\"list_calendar\"", "\"calendar.read\"")
+        val result = SkillImportParser.parse(json)
+        assertThat((result as SkillImportParser.Result.Rejected).errors.any { it.startsWith("TOOL_NOT_REGISTERED:") }).isTrue()
     }
 }

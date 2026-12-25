@@ -5,6 +5,12 @@ import androidx.lifecycle.viewModelScope
 import com.zhuli.assistant.core.agent.SkillLifecycle
 import com.zhuli.assistant.core.agent.SkillTransition
 import com.zhuli.assistant.core.agent.SkillState
+import com.zhuli.assistant.core.agent.SkillDslParser
+import com.zhuli.assistant.core.agent.SkillParseResult
+import com.zhuli.assistant.core.agent.SkillStepType
+import com.zhuli.assistant.agent.buildCoreToolRegistry
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import com.zhuli.assistant.core.data.repository.EvolutionProposalRecord
 import com.zhuli.assistant.core.data.repository.EvolutionProposalRepository
 import com.zhuli.assistant.core.data.repository.ExperienceKind
@@ -361,35 +367,57 @@ class LearningViewModel(
 
     private suspend fun enableSkillLocally(repo: SkillRepository, id: String): String {
         val current = repo.getSkill(id) ?: return "ENABLE_FAILED:SKILL_NOT_FOUND"
+        val dslJson = repo.getSkillRevision(id, current.currentVersion)?.dslJson?.takeIf { it.isNotBlank() }
+            ?: return "ENABLE_FAILED:NO_DSL"
+        // 1) 真实静态结构校验（字段白名单 / 步骤类型 / 白名单工具 ID，与 AgentToolIds 单一来源）。
+        val parsed = SkillImportParser.parse(dslJson)
+        if (parsed is SkillImportParser.Result.Rejected) {
+            return "ENABLE_FAILED:STATIC_VALIDATION:" + parsed.errors.joinToString(",")
+        }
+        // 2) 核心 DSL 解析 + 工具可解析性 dry-run：只解析/校验，不调用任何真实副作用工具。
+        val root = runCatching { Json.parseToJsonElement(dslJson).jsonObject }.getOrNull()
+            ?: return "ENABLE_FAILED:DRY_RUN_PARSE"
+        val skill = when (val r = SkillDslParser.parse(root)) {
+            is SkillParseResult.Parsed -> r.skill
+            is SkillParseResult.Rejected -> return "ENABLE_FAILED:DRY_RUN_PARSE:" + r.errors.joinToString(",")
+        }
+        val registry = buildCoreToolRegistry()
+        val toolSteps = skill.steps.filter { it.type == SkillStepType.TOOL_CALL }
+        toolSteps.forEach { step ->
+            val toolId = step.toolId ?: return "ENABLE_FAILED:DRY_RUN_TOOL:missing"
+            if (registry.resolve(toolId, step.toolVersion) == null) {
+                return "ENABLE_FAILED:DRY_RUN_TOOL:$toolId"
+            }
+        }
+        // 3) 仅在静态校验与 dry-run 通过后，才推进生命周期到 ACTIVE。
         val from = runCatching { SkillState.valueOf(current.state) }.getOrDefault(SkillState.DRAFT)
         var state = from
-        val chain = listOf(SkillState.VALIDATED, SkillState.DRY_RUN_PASSED, SkillState.APPROVED, SkillState.ACTIVE)
-        for (target in chain) {
+        for (target in listOf(SkillState.VALIDATED, SkillState.DRY_RUN_PASSED, SkillState.APPROVED, SkillState.ACTIVE)) {
             when (SkillLifecycle.transition(state, target)) {
                 is SkillTransition.Accepted -> state = target
                 is SkillTransition.Rejected -> return "ENABLE_FAILED:ILLEGAL_${state.name}->${target.name}"
             }
         }
         val now = System.currentTimeMillis()
-        repo.saveSkill(
-            current.copy(state = SkillStateValue.ACTIVE, enabled = true, updatedAt = now),
-        )
+        val testReport =
+            "{\"staticValidated\":true,\"dryRun\":{\"toolSteps\":${toolSteps.size},\"toolsResolved\":true},\"at\":$now}"
+        repo.saveSkill(current.copy(state = SkillStateValue.ACTIVE, enabled = true, updatedAt = now))
         repo.saveSkillRevision(
             SkillRevisionRecord(
                 id = 0L,
                 skillId = id,
                 version = current.currentVersion,
-                dslJson = repo.getSkillRevision(id, current.currentVersion)?.dslJson ?: "",
+                dslJson = dslJson,
                 state = SkillStateValue.ACTIVE,
                 createdBy = "user-enable",
                 approvedBy = "user",
                 createdAt = now,
                 approvedAt = now,
-                testReportJson = "user-approved",
-                changeReason = "用户启用（批准）",
+                testReportJson = testReport,
+                changeReason = "用户启用（静态校验+dry-run 通过）",
             ),
         )
-        return "已启用为 ACTIVE"
+        return "已启用为 ACTIVE（静态校验+dry-run 通过）"
     }
 
     /** 回滚到上一版本：无历史明确失败，不假装成功。 */
