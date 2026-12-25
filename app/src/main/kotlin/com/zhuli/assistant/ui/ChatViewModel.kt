@@ -16,6 +16,7 @@ import com.zhuli.assistant.core.ai.CostEstimator
 import com.zhuli.assistant.core.ai.ProviderConfig
 import com.zhuli.assistant.core.ai.ProviderErrorKind
 import com.zhuli.assistant.core.ai.ProviderException
+import com.zhuli.assistant.core.ai.OpenAiCompatibleEmbeddingClient
 import com.zhuli.assistant.core.ai.TokenEstimator
 import com.zhuli.assistant.core.data.repository.StoredMessage
 import com.zhuli.assistant.core.data.repository.StoredMessageStatus
@@ -25,6 +26,7 @@ import com.zhuli.assistant.core.model.diagnostics.DiagnosticTokens
 import com.zhuli.assistant.core.model.secret.SecretStoreOutcome
 import com.zhuli.assistant.core.model.policy.DataClass
 import com.zhuli.assistant.core.privacy.egress.EgressConsent
+import com.zhuli.assistant.core.privacy.egress.EgressGateway
 import com.zhuli.assistant.core.privacy.egress.EgressPurpose
 import com.zhuli.assistant.core.privacy.egress.EgressRequestOptions
 import com.zhuli.assistant.di.AppContainer
@@ -134,9 +136,16 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                         sourceRepository = ready.sources,
                         dataSourceConfig = ready.dataSourceConfig,
                     )
+                    // B5：聊天记忆检索注入 Embedding 客户端，启用关键词+语义混合检索（无 Embedding 时自动回退关键词）。
+                    val embeddingClient = OpenAiCompatibleEmbeddingClient(
+                        gateway = EgressGateway(),
+                        auditHandler = { summary ->
+                            viewModelScope.launch { ready.outboundAudit.recordSummary(summary) }
+                        },
+                    )
                     memoryRetrievalService = MemoryRetrievalService(
                         memoryRepository = memoryRepo,
-                        embeddingClient = null,
+                        embeddingClient = embeddingClient,
                         providerRepository = ready.providers,
                         diagnostics = ready.diagnostics,
                     )

@@ -126,6 +126,10 @@ object CaptureRuntime {
     @Volatile
     var onBoot: (() -> Unit)? = null
 
+    /** 提醒到达回调（app 注册：成功展示通知后回写 FIRED）。参数：reminderId、是否成功展示。 */
+    @Volatile
+    var onReminderDelivered: ((Long, Boolean) -> Unit)? = null
+
     /**
      * 安装采集配置（app 在 Application.onCreate 调用）。
      * @param sink 落库出口；传 null 表示停用采集。
@@ -137,11 +141,13 @@ object CaptureRuntime {
         sourceEnabled: (CaptureSourceType) -> Boolean = { false },
         packageAllowed: (String) -> Boolean = { DefaultPackageAllowlist.isAllowed(it) },
         onBoot: (() -> Unit)? = null,
+        onReminderDelivered: ((Long, Boolean) -> Unit)? = null,
     ) {
         this.sink = sink
         this.isSourceEnabled = sourceEnabled
         this.isPackageAllowed = packageAllowed
         this.onBoot = onBoot
+        this.onReminderDelivered = onReminderDelivered
     }
 
     /** 仅供单元测试重置全局状态。 */
@@ -150,6 +156,7 @@ object CaptureRuntime {
         isSourceEnabled = { false }
         isPackageAllowed = { DefaultPackageAllowlist.isAllowed(it) }
         onBoot = null
+        onReminderDelivered = null
     }
 
     /** 采集回调统一提交入口：异步、不阻塞回调线程、任何异常都不外抛。 */

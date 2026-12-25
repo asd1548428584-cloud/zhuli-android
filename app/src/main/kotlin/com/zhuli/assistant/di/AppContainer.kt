@@ -28,6 +28,9 @@ import com.zhuli.assistant.platform.capture.CaptureRuntime
 import com.zhuli.assistant.platform.capture.CaptureSink
 import com.zhuli.assistant.platform.capture.CaptureSourceType
 import com.zhuli.assistant.platform.capture.CapturedSource
+import com.zhuli.assistant.platform.capture.ReminderScheduler
+import com.zhuli.assistant.core.data.repository.ReminderRepository
+import com.zhuli.assistant.core.data.repository.ReminderStatus
 import com.zhuli.assistant.platform.capture.DefaultPackageAllowlist
 import com.zhuli.assistant.background.BackgroundRuntime
 import com.zhuli.assistant.background.BackgroundScheduler
@@ -144,8 +147,42 @@ class AppContainer(context: Context) {
             onBoot = {
                 appScope.launch { refreshCapturePolicyInternal() }
                 BackgroundScheduler.scheduleImmediate(appContext)
+                // B4：开机后重排未来 PENDING 提醒（AlarmManager 闹钟不跨重启保留）。
+                appScope.launch { rearmPendingReminders() }
+            },
+            onReminderDelivered = { reminderId, shown ->
+                // B4：提醒到达并成功展示后回写 FIRED；未展示则保持 PENDING 待人工/重试。
+                if (shown) {
+                    appScope.launch {
+                        try {
+                            val ready = (current() as? BootOutcome.Ready)?.handle ?: return@launch
+                            ReminderRepository(ready.database.reminderDao()).markFired(reminderId.toString())
+                            notifyDataChanged()
+                        } catch (_: Exception) {
+                            // 回写失败不影响通知已展示。
+                        }
+                    }
+                }
             },
         )
+    }
+
+    /** B4：开机重排未来提醒；仅处理可用 Long id（工具创建型）的提醒，避免 UUID id 无法映射闹钟。 */
+    private suspend fun rearmPendingReminders() {
+        try {
+            val ready = (current() as? BootOutcome.Ready)?.handle ?: return
+            val repo = ReminderRepository(ready.database.reminderDao())
+            val scheduler = ReminderScheduler(appContext)
+            val now = System.currentTimeMillis()
+            repo.list(ReminderStatus.PENDING)
+                .filter { it.triggerAt > now }
+                .forEach { reminder ->
+                    val alarmId = reminder.id.toLongOrNull() ?: return@forEach
+                    scheduler.schedule(alarmId, reminder.triggerAt, reminder.title)
+                }
+        } catch (_: Exception) {
+            // 重排失败不影响开机流程。
+        }
     }
 
     private fun refreshCapturePolicy() {
