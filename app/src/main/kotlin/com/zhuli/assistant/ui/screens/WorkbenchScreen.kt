@@ -35,6 +35,8 @@ import com.zhuli.assistant.ui.WorkbenchStatsUi
 import com.zhuli.assistant.ui.AgentUiState
 import com.zhuli.assistant.ui.components.InfoCard
 import com.zhuli.assistant.ui.components.InfoCardText
+import com.zhuli.assistant.ui.components.StatTile
+import com.zhuli.assistant.ui.theme.ZhuliDesign
 import com.zhuli.assistant.ui.screens.AgentWorkbenchSection
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -169,18 +171,27 @@ private fun UsageCard(usage: UsageUi) {
 @Composable
 private fun QueueStatusCard(stats: WorkbenchStatsUi) {
     InfoCard(title = "后台队列与状态", modifier = Modifier.testTag("workbench_queue")) {
-        Text(
-            "队列：待处理 ${stats.jobPending} · 运行中 ${stats.jobRunning} · 重试等待 ${stats.jobRetryWait} · 暂停 ${stats.jobPaused}",
-            style = MaterialTheme.typography.bodyMedium,
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            StatTile(label = "待处理", value = "${stats.jobPending}")
+            StatTile(label = "运行中", value = "${stats.jobRunning}")
+            StatTile(label = "重试等待", value = "${stats.jobRetryWait}")
+            StatTile(label = "暂停", value = "${stats.jobPaused}")
+        }
+        Spacer(Modifier.height(ZhuliDesign.Spacing.sm))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            StatTile(label = "记忆事实", value = "${stats.memoryActiveFacts}")
+            StatTile(label = "待审批", value = "${stats.pendingApprovals}")
+            StatTile(label = "出网阻断", value = "${stats.blockedOutbound}")
+        }
+        Spacer(Modifier.height(ZhuliDesign.Spacing.sm))
         Text(
             "累计成功 ${stats.jobSucceeded} · 失败 ${stats.jobFailed}",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            "记忆事实 ${stats.memoryActiveFacts} · 待审批 ${stats.pendingApprovals} · 出网阻断 ${stats.blockedOutbound}",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
