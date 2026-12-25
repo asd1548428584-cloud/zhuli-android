@@ -16,11 +16,13 @@ class AiCapabilityProviderTest {
             AiCapabilityProvider.MONTHLY_LIMIT_ID,
             AiCapabilityProvider.PER_TASK_MAX_CALLS_ID,
             AiCapabilityProvider.EMBEDDING_MODEL_ID,
+            AiCapabilityProvider.MAX_OUTPUT_TOKENS_ID,
         )
         assertThat(settings.getValue(AiCapabilityProvider.DAILY_LIMIT_ID).defaultValue).isEqualTo("0")
         assertThat(settings.getValue(AiCapabilityProvider.MONTHLY_LIMIT_ID).type).isEqualTo(SettingType.INTEGER)
         assertThat(settings.getValue(AiCapabilityProvider.PER_TASK_MAX_CALLS_ID).defaultValue).isEqualTo("8")
         assertThat(settings.getValue(AiCapabilityProvider.EMBEDDING_MODEL_ID).defaultValue).isEqualTo("")
+        assertThat(settings.getValue(AiCapabilityProvider.MAX_OUTPUT_TOKENS_ID).defaultValue).isEqualTo("2048")
         assertThat(settings.values.all { it.autoTunable }).isFalse()
     }
 

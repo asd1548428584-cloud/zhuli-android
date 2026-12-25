@@ -67,6 +67,17 @@ class AiCapabilityProvider : CapabilityProvider {
             impact = "修改后旧向量空间不再混用，需要点击「重建 Embedding 索引」生成新空间向量；模型切换失败时关键词检索仍可用。",
             maxLength = 120,
         ),
+        SettingDefinition(
+            id = MAX_OUTPUT_TOKENS_ID,
+            ownerModuleId = MODULE_ID,
+            title = "最大回复输出 Token",
+            description = "单次模型请求的最大输出 token 数；推理型模型建议设为 4096~8192 才能输出完整回答。",
+            type = SettingType.INTEGER,
+            defaultValue = "2048",
+            impact = "过小会导致回答被截断，或推理模型只输出思考而无正文；仍受 API 预算硬约束。",
+            minValue = 256,
+            maxValue = 32768,
+        ),
     )
 
     companion object {
@@ -75,7 +86,9 @@ class AiCapabilityProvider : CapabilityProvider {
         const val MONTHLY_LIMIT_ID: String = "budget.monthly_limit_micros"
         const val PER_TASK_MAX_CALLS_ID: String = "budget.per_task_max_calls"
         const val EMBEDDING_MODEL_ID: String = "embedding.model_id"
+        const val MAX_OUTPUT_TOKENS_ID: String = "ai.max_output_tokens"
         const val MAX_LIMIT_MICROS: Long = 1_000_000_000_000L
         const val DEFAULT_PER_TASK_MAX_CALLS: Int = 8
+        const val DEFAULT_MAX_OUTPUT_TOKENS: Int = 2048
     }
 }

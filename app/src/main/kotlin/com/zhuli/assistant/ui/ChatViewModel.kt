@@ -472,6 +472,9 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             consent = EgressConsent(allowedPurposes = setOf(egressPurpose)),
             dataClass = DataClass.D2_SENSITIVE_PERSONAL,
         )
+        // 最大输出 token 由设置决定（用户可配置；默认 2048），推理型模型可调大到 8192。
+        val maxOutputTokens = (ready.settings.read(AiCapabilityProvider.MAX_OUTPUT_TOKENS_ID)?.toIntOrNull()
+            ?: AiCapabilityProvider.DEFAULT_MAX_OUTPUT_TOKENS).coerceIn(256, 32768)
         val registry = toolRegistry
         // A10：仅把只读 R0 工具暴露给聊天模型；写工具（R2）一律不在聊天里自主执行。
         val toolDefs = registry?.allDescriptors()
@@ -503,7 +506,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 messages = conversationMessages,
                 tools = toolDefs,
                 temperature = 0.7,
-                maxOutputTokens = 1024,
+                maxOutputTokens = maxOutputTokens,
                 timeoutMillis = 90_000,
                 purpose = egressPurpose.name,
                 egress = egress,

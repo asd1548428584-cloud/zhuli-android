@@ -181,10 +181,13 @@ fun BudgetSettingsCard(
         ?.value ?: AiCapabilityProvider.DEFAULT_PER_TASK_MAX_CALLS.toString()
     val embeddingValue = state.settings.firstOrNull { it.definition.id == AiCapabilityProvider.EMBEDDING_MODEL_ID }
         ?.value ?: ""
+    val maxOutValue = state.settings.firstOrNull { it.definition.id == AiCapabilityProvider.MAX_OUTPUT_TOKENS_ID }
+        ?.value ?: AiCapabilityProvider.DEFAULT_MAX_OUTPUT_TOKENS.toString()
     var dailyYuan by remember { mutableStateOf(AppViewModel.microsToYuanText(state.usage.dailyLimitMicros)) }
     var monthlyYuan by remember { mutableStateOf(AppViewModel.microsToYuanText(state.usage.monthlyLimitMicros)) }
     var perTask by remember { mutableStateOf(perTaskValue) }
     var embeddingModel by remember { mutableStateOf(embeddingValue) }
+    var maxOut by remember { mutableStateOf(maxOutValue) }
     var localMessage by remember { mutableStateOf("") }
 
     LaunchedEffect(state.usage.dailyLimitMicros) {
@@ -195,6 +198,7 @@ fun BudgetSettingsCard(
     }
     LaunchedEffect(perTaskValue) { perTask = perTaskValue }
     LaunchedEffect(embeddingValue) { embeddingModel = embeddingValue }
+    LaunchedEffect(maxOutValue) { maxOut = maxOutValue }
 
     Card(modifier = Modifier.fillMaxWidth().testTag("budget_settings")) {
         Column(modifier = Modifier.padding(16.dp)) {
@@ -235,6 +239,15 @@ fun BudgetSettingsCard(
             )
             Spacer(Modifier.height(6.dp))
             OutlinedTextField(
+                value = maxOut,
+                onValueChange = { maxOut = it },
+                label = { Text("最大回复输出 Token（256–32768）") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.fillMaxWidth().testTag("max_output_tokens_input"),
+            )
+            Spacer(Modifier.height(6.dp))
+            OutlinedTextField(
                 value = embeddingModel,
                 onValueChange = { embeddingModel = it },
                 label = { Text("Embedding 模型 ID（留空使用当前 Provider 模型）") },
@@ -247,15 +260,19 @@ fun BudgetSettingsCard(
                     val daily = AppViewModel.parseYuanPerMillionToMicros(dailyYuan)
                     val monthly = AppViewModel.parseYuanPerMillionToMicros(monthlyYuan)
                     val calls = perTask.trim().toIntOrNull()
+                    val maxOutInt = maxOut.trim().toIntOrNull()
                     if (daily == null || monthly == null) {
                         localMessage = "金额格式无效：请输入非负数字（元）"
                     } else if (calls == null || calls !in 1..50) {
                         localMessage = "单任务调用数需为 1–50 的整数"
+                    } else if (maxOutInt == null || maxOutInt !in 256..32768) {
+                        localMessage = "最大输出 Token 需为 256–32768 的整数"
                     } else {
                         localMessage = ""
                         onSettingChanged(AiCapabilityProvider.DAILY_LIMIT_ID, daily.toString())
                         onSettingChanged(AiCapabilityProvider.MONTHLY_LIMIT_ID, monthly.toString())
                         onSettingChanged(AiCapabilityProvider.PER_TASK_MAX_CALLS_ID, calls.toString())
+                        onSettingChanged(AiCapabilityProvider.MAX_OUTPUT_TOKENS_ID, maxOutInt.toString())
                         onSettingChanged(AiCapabilityProvider.EMBEDDING_MODEL_ID, embeddingModel.trim())
                     }
                 },
