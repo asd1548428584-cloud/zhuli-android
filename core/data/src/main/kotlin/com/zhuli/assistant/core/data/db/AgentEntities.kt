@@ -43,6 +43,8 @@ data class AgentTaskEntity(
 data class AgentStepEntity(
     @PrimaryKey val id: String,
     val taskId: String,
+    /** 任务内逻辑步骤键（如 s1）；与 taskId 组合形成 DB 主键 id，避免跨任务主键冲突。 */
+    val stepId: String,
     val stepIndex: Int,
     val toolId: String? = null,
     val status: String,
@@ -87,6 +89,8 @@ data class ApprovalEntity(
     val toolId: String,
     val toolVersion: String,
     val canonicalArgsSha256: String,
+    /** 规范化参数 JSON（存于 SQLCipher 加密库）；仅用于恢复待审批动作，绝不明文外泄。 */
+    val argsJson: String,
     val riskLevel: String,
     val policyVersion: String,
     val createdAt: Long,

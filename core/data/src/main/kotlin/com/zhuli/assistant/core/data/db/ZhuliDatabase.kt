@@ -115,7 +115,17 @@ abstract class ZhuliDatabase : RoomDatabase() {
 
     companion object {
         const val NAME: String = "zhuli.db"
-        const val VERSION: Int = 5
+        const val VERSION: Int = 6
+
+        /** v5 → v6（B2）：审批参数持久化（加密库内）+ 步骤逻辑键（避免跨任务主键冲突）。 */
+        val MIGRATION_5_6: Migration = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `approval` ADD COLUMN `argsJson` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `agent_step` ADD COLUMN `stepId` TEXT NOT NULL DEFAULT ''")
+                // 旧数据 id 即逻辑步骤键，回填 stepId 后新写入改用复合主键。
+                db.execSQL("UPDATE `agent_step` SET `stepId` = `id` WHERE `stepId` = ''")
+            }
+        }
 
         val MIGRATION_1_2: Migration = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {

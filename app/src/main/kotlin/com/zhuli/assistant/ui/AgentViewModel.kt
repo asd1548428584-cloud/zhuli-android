@@ -239,7 +239,7 @@ class AgentViewModel(
                             status = task.status.name,
                             steps = task.steps.map { step ->
                                 AgentStepView(
-                                    stepId = step.id,
+                                    stepId = step.stepId,
                                     title = step.title ?: step.toolId ?: "步骤",
                                     toolId = step.toolId ?: "",
                                     status = step.status,

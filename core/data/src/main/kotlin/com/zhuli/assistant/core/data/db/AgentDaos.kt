@@ -101,6 +101,10 @@ interface ApprovalDao {
     @Query("UPDATE approval SET status = 'EXPIRED' WHERE status = 'PENDING' AND expiresAt < :now")
     suspend fun sweepExpired(now: Long): Int
 
+    /** 取消任务时把该任务所有 PENDING 审批标为 CANCELLED（取消后旧审批不可再执行）。 */
+    @Query("UPDATE approval SET status = 'CANCELLED', decidedAt = :now WHERE taskId = :taskId AND status = 'PENDING'")
+    suspend fun cancelPendingForTask(taskId: String, now: Long): Int
+
     /** 一次性消费：仅当状态为 APPROVED 且未消费时置 consumedAt，返回影响行数。 */
     @Query(
         "UPDATE approval SET consumedAt = :consumedAt " +
@@ -127,12 +131,12 @@ interface ToolExecutionDao {
     @Query("SELECT * FROM tool_execution WHERE taskId = :taskId ORDER BY createdAt ASC")
     suspend fun forTask(taskId: String): List<ToolExecutionEntity>
 
-    /** 原子领取：仅当状态为 NOT_STARTED（或 RETRY 允许的 NOT_STARTED）且无有效租约时置 RUNNING。 */
+    /** 原子领取：NOT_STARTED，或租约已过期的 RUNNING（崩溃残留）可重新领取。 */
     @Query(
         "UPDATE tool_execution SET status = 'RUNNING', startedAt = :startedAt, " +
             "leaseOwner = :owner, leaseExpiresAt = :leaseExpiresAt, updatedAt = :now " +
-            "WHERE executionId = :executionId AND status = 'NOT_STARTED' AND " +
-            "(leaseOwner IS NULL OR leaseExpiresAt IS NULL OR leaseExpiresAt < :now)",
+            "WHERE executionId = :executionId AND status IN ('NOT_STARTED','RUNNING') AND " +
+            "(leaseExpiresAt IS NULL OR leaseExpiresAt < :now)",
     )
     suspend fun claim(
         executionId: String,

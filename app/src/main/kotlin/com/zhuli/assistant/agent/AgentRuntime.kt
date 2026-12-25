@@ -106,8 +106,7 @@ class AgentRuntime(
     private val policyEngine = PolicyEngine()
     private val permissionState = AndroidPermissionState()
 
-    /** 审批参数（进程内缓存）：ApprovalEntity 只存哈希，执行/校验时需要原文参数。 */
-    private val pendingApprovalArgs = linkedMapOf<String, Map<String, String>>()
+    // B2：审批参数持久化在 approval.argsJson（SQLCipher），不再依赖进程内 map，重启后可恢复。
 
     // ---- 计划 ----
 
@@ -143,8 +142,9 @@ class AgentRuntime(
                 outcome.steps.forEachIndexed { index, step ->
                     taskRepository.addStep(
                         AgentStepEntity(
-                            id = step.stepId,
+                            id = stepDbId(taskId, step.stepId),
                             taskId = taskId,
+                            stepId = step.stepId,
                             stepIndex = index,
                             toolId = step.toolId,
                             status = "PENDING",
@@ -238,8 +238,7 @@ class AgentRuntime(
                         policyVersion = POLICY_VERSION,
                         nowMillis = now,
                     )
-                    pendingApprovalArgs[approval.approvalId] = step.args
-                    approvalRepository.insert(approval)
+                    approvalRepository.insert(approval, AgentArgsCodec.encode(step.args))
                     markStep(task.id, step.stepId, "WAITING_APPROVAL")
                     taskRepository.transition(task.id, TaskStatus.WAITING_APPROVAL, now)
                     return AgentOutcome.WaitingApproval(task.id, approval.approvalId, descriptor.name)
@@ -268,12 +267,17 @@ class AgentRuntime(
                 if (approval.status == ApprovalStatus.EXPIRED) "APPROVAL_EXPIRED" else "APPROVAL_ALREADY_DECIDED",
             )
         }
-        val args = pendingApprovalArgs[approvalId]
+        val rawArgs = approvalRepository.rawArgs(approvalId)
             ?: return AgentOutcome.Rejected("APPROVAL_ARGS_UNAVAILABLE")
+        val args = AgentArgsCodec.decode(rawArgs)
+        // B2：批准前确认任务仍可执行（未取消/未终止）。
+        val preTask = taskRepository.getTask(taskId) ?: return AgentOutcome.Rejected("TASK_NOT_FOUND")
+        if (preTask.status in TaskStateMachine.TERMINAL) {
+            return AgentOutcome.Rejected("TASK_NOT_APPROVABLE:${preTask.status.name}")
+        }
         if (!approvalRepository.decide(approvalId, ApprovalStatus.APPROVED, decidedBy = "USER")) {
             return AgentOutcome.Rejected("APPROVAL_DECIDE_FAILED")
         }
-        pendingApprovalArgs.remove(approvalId)
         // decide 之后重新读取：ApprovalValidator 要求状态为 APPROVED 且未消费。
         val decided = approvalRepository.get(approvalId)
             ?: return AgentOutcome.Rejected("APPROVAL_NOT_FOUND")
@@ -295,6 +299,10 @@ class AgentRuntime(
             return AgentOutcome.Rejected(validation.code)
         }
         val task = taskRepository.getTask(taskId) ?: return AgentOutcome.Rejected("TASK_NOT_FOUND")
+        // B2：decide 后再确认未被并发取消/终止；已取消任务绝不执行副作用。
+        if (task.status in TaskStateMachine.TERMINAL) {
+            return AgentOutcome.Rejected("TASK_NOT_APPROVABLE:${task.status.name}")
+        }
         if (task.status == TaskStatus.WAITING_APPROVAL) {
             taskRepository.transition(taskId, TaskStatus.RUNNING, System.currentTimeMillis())
         }
@@ -332,7 +340,7 @@ class AgentRuntime(
         if (!approvalRepository.decide(approvalId, ApprovalStatus.DENIED, decidedBy = "USER")) {
             return AgentOutcome.Rejected("APPROVAL_DECIDE_FAILED")
         }
-        pendingApprovalArgs.remove(approvalId)
+
         taskRepository.getTask(taskId)?.let { task ->
             if (task.status == TaskStatus.WAITING_APPROVAL) {
                 taskRepository.transition(taskId, TaskStatus.FAILED, System.currentTimeMillis())
@@ -350,6 +358,8 @@ class AgentRuntime(
         if (!taskRepository.transition(taskId, TaskStatus.CANCELLED, System.currentTimeMillis())) {
             return AgentOutcome.Rejected("ILLEGAL_TRANSITION")
         }
+        // B2：取消任务同时作废其所有待审批项，防止旧审批被继续执行。
+        approvalRepository.cancelPendingForTask(taskId)
         return AgentOutcome.Completed(taskId)
     }
 
@@ -373,7 +383,7 @@ class AgentRuntime(
                 toolId = approval.toolId,
                 toolName = toolDisplayName(approval.toolId),
                 riskLevel = approval.riskLevel.name,
-                argSummary = safeArgSummary(pendingApprovalArgs[approval.approvalId].orEmpty()),
+                argSummary = safeArgSummary(AgentArgsCodec.decode(approvalRepository.rawArgs(approval.approvalId))),
                 expiresAt = approval.expiresAt,
             )
         }
@@ -414,11 +424,25 @@ class AgentRuntime(
             args = step.args,
             idempotencyKey = idempotencyKey,
         )
+        // B2：执行副作用前再次确认任务未被取消/终止，避免已取消任务仍执行。
+        val liveTask = taskRepository.getTask(task.id)
+        if (liveTask == null || liveTask.status in TaskStateMachine.TERMINAL) {
+            return StepOutcome.Failed("TASK_CANCELLED")
+        }
         val existing = executionRepository.insertOrGet(execution, argsSha256 = argsHash)
         if (existing != null && existing.status == ExecutionStatus.SUCCEEDED.name) {
             return StepOutcome.Succeeded("该步骤此前已执行成功（幂等跳过）")
         }
         val executionId = existing?.executionId ?: execution.executionId
+        // B2：崩溃残留的过期 RUNNING——写操作无法确认外部状态 → UNKNOWN，禁止盲目重放；只读可重新领取执行。
+        if (existing != null && existing.status == ExecutionStatus.RUNNING.name) {
+            val leaseActive = existing.leaseExpiresAt != null && existing.leaseExpiresAt!! > System.currentTimeMillis()
+            if (leaseActive) return StepOutcome.Failed("EXECUTION_LEASE_BUSY")
+            if (descriptor.sideEffectClass != SideEffectClass.READ_ONLY) {
+                executionRepository.markUnknown(executionId, error = "LEASE_EXPIRED_UNCONFIRMED")
+                return StepOutcome.Unknown
+            }
+        }
         if (!executionRepository.claim(executionId, owner = "agent-runtime")) {
             return StepOutcome.Failed("EXECUTION_LEASE_BUSY")
         }
@@ -492,7 +516,7 @@ class AgentRuntime(
         summary: String? = null,
         code: String? = null,
     ) {
-        val current = taskRepository.listSteps(taskId).firstOrNull { it.id == stepId } ?: return
+        val current = taskRepository.listSteps(taskId).firstOrNull { it.stepId == stepId } ?: return
         taskRepository.addStep(
             current.copy(
                 status = status,
@@ -507,6 +531,9 @@ class AgentRuntime(
         "SUCCEEDED", "FAILED", "DENIED", "UNKNOWN", "SKIPPED" -> true
         else -> false
     }
+
+    /** B2：步骤 DB 主键 = taskId:stepId，避免不同任务的 s1/s2 互相覆盖。 */
+    private fun stepDbId(taskId: String, stepId: String): String = "$taskId:$stepId"
 
     private fun toolDisplayName(toolId: String): String = toolRegistry.descriptorOf(toolId)?.name ?: toolId
 

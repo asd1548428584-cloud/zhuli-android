@@ -75,6 +75,7 @@ class AgentPersistenceTest {
             AgentStepEntity(
                 id = "step-1",
                 taskId = "task-3",
+                stepId = "step-1",
                 stepIndex = 0,
                 status = "READY",
                 createdAt = 1_000L,
@@ -112,7 +113,7 @@ class AgentPersistenceTest {
             createdAt = 1_000L,
             expiresAt = 10_000L,
         )
-        assertThat(approvals.insert(approval)).isTrue()
+        assertThat(approvals.insert(approval, "{}")).isTrue()
         assertThat(approvals.listPending()).hasSize(1)
 
         assertThat(approvals.decide("apv-1", ApprovalStatus.APPROVED, "user")).isTrue()
@@ -140,7 +141,7 @@ class AgentPersistenceTest {
             createdAt = 1_000L,
             expiresAt = 5_000L,
         )
-        approvals.insert(approval)
+        approvals.insert(approval, "{}")
         // 把时钟推到过期之后。
         val lateApprovals = ApprovalRepository(db.approvalDao(), clock = { 9_000L })
         assertThat(lateApprovals.sweepExpired()).isEqualTo(1)

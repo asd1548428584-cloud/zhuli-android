@@ -107,8 +107,22 @@ class ApprovalRepository(
     private val dao: ApprovalDao,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
-    suspend fun insert(approval: Approval): Boolean = try {
-        dao.insert(approval.toEntity()) != -1L
+    suspend fun insert(approval: Approval, argsJson: String): Boolean = try {
+        dao.insert(approval.toEntity(argsJson)) != -1L
+    } catch (_: Exception) {
+        false
+    }
+
+    /** 读取审批时持久化的参数 JSON（恢复待审批动作用）；不存在返回 null。 */
+    suspend fun rawArgs(approvalId: String): String? = try {
+        dao.get(approvalId)?.argsJson
+    } catch (_: Exception) {
+        null
+    }
+
+    /** 取消任务时把该任务所有 PENDING 审批置为 CANCELLED（取消后旧审批不可再执行）。 */
+    suspend fun cancelPendingForTask(taskId: String): Boolean = try {
+        dao.cancelPendingForTask(taskId, clock()) >= 0
     } catch (_: Exception) {
         false
     }
@@ -239,7 +253,7 @@ private fun AgentTaskEntity.toDomain() = AgentTask(
     lastErrorCode = lastErrorCode,
 )
 
-private fun Approval.toEntity() = ApprovalEntity(
+private fun Approval.toEntity(argsJson: String) = ApprovalEntity(
     approvalId = approvalId,
     taskId = taskId,
     stepId = stepId,
@@ -247,6 +261,7 @@ private fun Approval.toEntity() = ApprovalEntity(
     toolId = toolId,
     toolVersion = toolVersion,
     canonicalArgsSha256 = canonicalArgsSha256,
+    argsJson = argsJson,
     riskLevel = riskLevel.name,
     policyVersion = policyVersion,
     createdAt = createdAt,
