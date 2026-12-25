@@ -3,6 +3,8 @@ package com.zhuli.assistant.platform.capture
 import android.content.ComponentName
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import com.zhuli.assistant.core.model.feedback.SelfReminderFeedbackPolicy
+import com.zhuli.assistant.core.model.feedback.SourceOrigin
 
 /**
  * 通知监听（V1.4 §6.2 / §15.2）。
@@ -35,6 +37,8 @@ class ZhuliNotificationListener : NotificationListenerService() {
         if (!NotificationListenerState.isConnected(this)) return
         if (!CaptureRuntime.isSourceEnabled(CaptureSourceType.NOTIFICATION)) return
         if (!CaptureRuntime.isPackageAllowed(sbn.packageName)) return
+        // A36：抑制本应用自身产生的通知被再次采集，避免“自己的提醒→又被采集→再生成”的自我反馈环。
+        if (SelfReminderFeedbackPolicy.shouldSuppressAsCapture(SourceOrigin(sbn.packageName), packageName)) return
         try {
             val payload = NotificationParser.fromNotification(sbn)
             if (NotificationFilter.isNoise(payload)) return
