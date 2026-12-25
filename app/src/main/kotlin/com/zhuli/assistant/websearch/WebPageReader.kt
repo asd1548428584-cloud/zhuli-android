@@ -1,5 +1,7 @@
 package com.zhuli.assistant.websearch
 
+import com.zhuli.assistant.core.privacy.SecretScanner
+import java.net.InetAddress
 import java.net.URI
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -38,8 +40,12 @@ class WebPageReader(
         while (true) {
             val uri = runCatching { URI(current) }.getOrNull()
                 ?: return@withContext PageReadResult.Failed(PageReadCodes.INVALID_URL)
-            if (isBlockedHost(uri.host)) {
+            if (isBlockedHost(uri.host) || resolvesToBlockedAddress(uri.host)) {
                 return@withContext PageReadResult.Failed(PageReadCodes.PRIVATE_ADDRESS_BLOCKED)
+            }
+            // B1：URL 自身含硬红线秘密（API Key/Token 等）时不发出请求。
+            if (SecretScanner.containsSecret(current)) {
+                return@withContext PageReadResult.Failed(PageReadCodes.SECRET_IN_URL)
             }
             val request = Request.Builder()
                 .url(current)
@@ -139,6 +145,22 @@ class WebPageReader(
         }
         // `while (true)` 的所有出口都在循环内 return@withContext；这里只是编译期类型兜底。
         PageReadResult.Failed(PageReadCodes.FETCH_FAILED)
+    }
+
+    /**
+     * B1：DNS 解析后校验实际目标 IP，堵住“域名解析到私网 / DNS rebinding”绕过。
+     * 解析失败按不可出网处理（fail-closed）。复用 [isBlockedHost]，测试可注入宽松实现。
+     */
+    private fun resolvesToBlockedAddress(host: String?): Boolean {
+        if (host.isNullOrBlank()) return true
+        return try {
+            InetAddress.getAllByName(host).any { addr ->
+                val ip = addr.hostAddress
+                ip == null || isBlockedHost(ip)
+            }
+        } catch (_: Exception) {
+            true
+        }
     }
 }
 

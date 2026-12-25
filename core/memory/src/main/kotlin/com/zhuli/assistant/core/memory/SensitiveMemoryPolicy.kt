@@ -11,8 +11,8 @@ import com.zhuli.assistant.core.privacy.SecretScanner
  */
 object SensitiveMemoryPolicy {
 
-    /** 中国大陆手机号形态（11 位，1 开头）。 */
-    private val CN_MOBILE = Regex("(?:^|[^0-9])1[3-9][0-9]{9}(?:[^0-9]|$)")
+    /** 手机号形态（中国大陆 11 位，或带 + 前缀的国际号码）。 */
+    private val PHONE = Regex("(?<![0-9])(?:\\+\\d{1,3}(?:[ -]?\\d){6,14}|1[3-9]\\d{9})(?![0-9])")
 
     /** 命中即视为秘密的谓词/值关键词（大小写不敏感）。 */
     val BANNED_KEYWORDS = listOf(
@@ -25,7 +25,7 @@ object SensitiveMemoryPolicy {
     /** 判断文本是否含秘密形态。 */
     fun isSensitive(text: String): Boolean {
         if (text.isBlank()) return false
-        if (CN_MOBILE.containsMatchIn(text)) return true
+        if (PHONE.containsMatchIn(text)) return true
         if (BANNED_KEYWORDS.any { text.contains(it, ignoreCase = true) }) return true
         return SecretScanner.containsSecret(text)
     }

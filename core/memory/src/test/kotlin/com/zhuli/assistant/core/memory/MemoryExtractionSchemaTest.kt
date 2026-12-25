@@ -14,17 +14,18 @@ class MemoryExtractionSchemaTest {
     }
 
     @Test
-    fun schemaCoversAllActionsAndEvidenceRoles() {
+    fun schemaCoversActionsAndTypesButNotModelDeclaredTrust() {
         val schema = MemoryExtractionSchema.OUTPUT_JSON_SCHEMA
         for (action in MemoryAction.entries) {
             assertThat(schema).contains(action.name)
         }
-        for (role in MemoryEvidenceRole.entries) {
-            assertThat(schema).contains(role.name)
-        }
         for (type in MemoryType.entries) {
             assertThat(schema).contains(type.name)
         }
+        // B1：模型不得自声明 proposedBy 或证据 role。
+        assertThat(schema).doesNotContain("proposedBy")
+        assertThat(schema).doesNotContain("USER_STATEMENT")
+        assertThat(schema).doesNotContain("USER_EXPLICIT")
     }
 
     @Test

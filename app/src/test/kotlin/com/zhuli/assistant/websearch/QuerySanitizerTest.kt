@@ -31,6 +31,14 @@ class QuerySanitizerTest {
     }
 
     @Test
+    fun redactsInternationalPhoneShape() {
+        val result = QuerySanitizer.clean("call +81 90 1234 5678 tomorrow") as QuerySanitizer.Result.Cleaned
+        assertThat(result.query).contains("[手机号]")
+        assertThat(result.query).doesNotContain("90 1234 5678")
+        assertThat(result.redacted).isTrue()
+    }
+
+    @Test
     fun redactsEmailShape() {
         val result = QuerySanitizer.clean("发到 test.user+1@example.co.jp 看看") as QuerySanitizer.Result.Cleaned
         assertThat(result.query).isEqualTo("发到 [邮箱] 看看")

@@ -79,32 +79,48 @@ class MemoryExtractionService(
         val errorCode: String? = null,
     )
 
+    /** B1：来源云端处理授权的唯一判定点，所有抽取入口共享。 */
+    private val accessPolicy = MemoryExtractionAccessPolicy(dataSourceConfig)
+
     suspend fun extractFromSource(sourceId: String, autoSave: Boolean = false): ExtractionOutcome {
         val source = sourceRepository.get(sourceId) ?: return ExtractionOutcome(CODE_SOURCE_NOT_FOUND, sourceId)
         if (source.deletedAt != null) {
             return ExtractionOutcome(CODE_SOURCE_NOT_FOUND, sourceId)
         }
         // 云端处理授权必须逐次、在当前时刻校验；不能只在采集时或 UI 里检查。
-        if (!dataSourceConfig.isApiAllowed(source.sourceType)) {
-            diagnostics.record(
-                severity = DiagnosticSeverity.INFO,
-                category = DiagnosticTokens.Category.AI,
-                code = CODES.EXTRACT_FAILED,
-                attributes = mapOf("action" to "MEMORY_EXTRACT", "reason" to CODE_API_PROCESSING_NOT_ALLOWED),
-            )
-            return ExtractionOutcome(
-                code = CODE_API_PROCESSING_NOT_ALLOWED,
-                sourceId = sourceId,
-                errorCode = CODE_API_PROCESSING_NOT_ALLOWED,
-            )
+        if (!accessPolicy.canProcess(source)) {
+            return rejectedByPolicy(sourceId)
         }
         return extractSource(source, autoSave)
     }
 
-    suspend fun extractLatest(limit: Int = 3, autoSave: Boolean = false): List<ExtractionOutcome> =
-        sourceRepository.recent(limit.coerceIn(1, 50))
-            .filter { it.deletedAt == null }
-            .map { extractSource(it, autoSave) }
+    suspend fun extractLatest(limit: Int = 3, autoSave: Boolean = false): List<ExtractionOutcome> {
+        val outcomes = ArrayList<ExtractionOutcome>()
+        for (source in sourceRepository.recent(limit.coerceIn(1, 50))) {
+            if (source.deletedAt != null) continue
+            outcomes += if (accessPolicy.canProcess(source)) {
+                extractSource(source, autoSave)
+            } else {
+                rejectedByPolicy(source.id)
+            }
+        }
+        return outcomes
+    }
+
+    /** 来源未授权云端处理时的统一返回（记录诊断、不含正文）。 */
+    private suspend fun rejectedByPolicy(sourceId: String): ExtractionOutcome {
+        diagnostics.record(
+            severity = DiagnosticSeverity.INFO,
+            category = DiagnosticTokens.Category.AI,
+            code = CODES.EXTRACT_FAILED,
+            attributes = mapOf("action" to "MEMORY_EXTRACT", "reason" to CODE_API_PROCESSING_NOT_ALLOWED),
+        )
+        return ExtractionOutcome(
+            code = CODE_API_PROCESSING_NOT_ALLOWED,
+            sourceId = sourceId,
+            errorCode = CODE_API_PROCESSING_NOT_ALLOWED,
+        )
+    }
 
     private suspend fun extractSource(source: SourceRecordEntity, autoSave: Boolean): ExtractionOutcome {
         val startedAt = clock()
@@ -141,6 +157,12 @@ class MemoryExtractionService(
                 attributes = mapOf("period" to budgetCode),
             )
             return ExtractionOutcome(budgetCode, sourceId = source.id)
+        }
+
+        // B1 纵深防御：真正发出模型请求前，以当前时刻再次确认来源仍允许云端处理，
+        // 覆盖 extractLatest 等所有可能绕开 extractFromSource 前置检查的入口。
+        if (!accessPolicy.canProcess(source)) {
+            return rejectedByPolicy(source.id)
         }
 
         val sourceTrust = MemoryPromptBuilder.sourceTrustForSourceType(source.sourceType)

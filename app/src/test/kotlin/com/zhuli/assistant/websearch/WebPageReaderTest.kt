@@ -133,6 +133,9 @@ class WebPageReaderTest {
             "http://myhost.local/x",
             "http://[::1]/x",
             "http://[::ffff:127.0.0.1]/x",
+            "http://2130706433/x",
+            "http://0x7f.0.0.1/x",
+            "http://0177.0.0.1/x",
         )
         for (raw in blocked) {
             assertThat(UrlNormalization.isPrivateOrLoopback(URI(raw).host)).isTrue()
@@ -275,5 +278,14 @@ class WebPageReaderTest {
         assertThat(page.text).isEqualTo("这是一段纯文本正文。")
         assertThat(page.description).isNull()
         assertThat(page.siteName).isIn(listOf("localhost", "127.0.0.1"))
+    }
+
+    @Test
+    fun urlWithSecretIsBlockedWithoutNetwork() = runTest {
+        val reader = permissiveReader()
+        val secretUrl = pageUrl("/leak") + "?k=" + "sk-" + "a".repeat(24)
+        val result = reader.read(secretUrl)
+        assertThat(result).isEqualTo(PageReadResult.Failed(PageReadCodes.SECRET_IN_URL))
+        assertThat(server.requestCount).isEqualTo(0)
     }
 }

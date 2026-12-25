@@ -52,6 +52,8 @@ object UrlNormalization {
         if (host.isNullOrBlank()) return true
         val h = host.trim().removeSurrounding("[", "]").lowercase().trimEnd('.')
         if (h == "localhost" || h.endsWith(".localhost") || h.endsWith(".local")) return true
+        // B1：拒绝十进制整数 / 十六进制 / 八进制等混淆 IP（如 2130706433 = 127.0.0.1），防止绕过私网判定。
+        if (isObfuscatedIpv4(h)) return true
         if (h == "::1" || h == "0.0.0.0" || h == "::" || h == "::ffff:0:0") return true
         if (h.startsWith("127.") || h.startsWith("10.") || h.startsWith("192.168.") || h.startsWith("169.254.")) {
             return true
@@ -75,6 +77,20 @@ object UrlNormalization {
 
     /** 页面阅读只允许 http/https；javascript:、file:、content:、data: 等一律拒绝。 */
     fun isReadablePageUrl(raw: String): Boolean = isHttpUrl(raw)
+
+    /**
+     * B1：混淆 IPv4 形态判定——十进制整数（2130706433）、0x 十六进制、前导零八进制点分等，
+     * 这类写法会被底层网络库解析成 IP 从而绕过前缀黑名单；一律视为不可出网。
+     */
+    private fun isObfuscatedIpv4(h: String): Boolean {
+        if (h.isNotEmpty() && h.all { it.isDigit() }) return true
+        if (h.contains("0x", ignoreCase = true)) return true
+        val parts = h.split(".")
+        if (parts.size == 4 && parts.all { it.isNotEmpty() && it.all { c -> c.isDigit() } }) {
+            if (parts.any { it.length > 1 && it.startsWith("0") }) return true
+        }
+        return false
+    }
 
     /** 从查询串里取指定参数（值做 URL 解码）。 */
     private fun queryParam(url: String, name: String): String? = runCatching {

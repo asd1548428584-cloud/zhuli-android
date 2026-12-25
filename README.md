@@ -9,6 +9,14 @@ DLP/云端处理授权真正生效、设置拆分为设置中心、免费多引�
 
 GitHub：<https://github.com/asd1548428584-cloud/zhuli-android>（Public，`main`）。
 
+> **目标态改造（进行中，2026-12-25 起）**：按《zhuli Android 目标态改造实施总方案 V1.2》推进，
+> 基线 `main`@`5b499ae`。已完成 **B0 现状锁定** 与 **B1 安全与来源可信度修复**（记忆出网授权统一、
+> 模型不自授信、SHARE 降为外部来源、SSRF/DNS 校验、国际号码脱敏、简报历史 AES-GCM 加密）。
+> B1 已通过全模块 JVM 测试 + lint(0 error) + Debug 构建；Debug APK 46,204,178 字节，
+> SHA-256 `6f258f24…b17b`。未做模拟器/真机手工验收。后续按 B2→…→B9 逐批推进，每批回写验证证据。
+> 任务追踪见 `docs/implementation/目标态任务追踪.md`，差距见 `docs/implementation/当前实现差距清单.md`，
+> B1 证据见 `docs/evidence/B1-验证记录.md`。
+
 | 项 | 当前值 |
 |---|---|
 | applicationId / namespace | `com.zhuli.assistant` |

@@ -47,9 +47,15 @@ object MemoryPromptBuilder {
     fun truncate(text: String, maxChars: Int = USER_TEXT_MAX_CHARS): String =
         if (text.length <= maxChars) text else text.take(maxChars) + "…（已截断）"
 
-    /** 来源类型 → 信任级别：用户主动分享视为用户陈述；通知/短信等外部数据视为外部来源。 */
+    /**
+     * 来源类型 → 信任级别（B1 安全修复）。
+     *
+     * 只有用户在本应用内直接输入（CHAT）才视为用户陈述。用户从其它应用“分享”过来的内容
+     * （网页、他人转发的文本、其它 App 正文）属于外部未验证资料，不得当成用户本人事实；
+     * 通知、短信等一律外部来源。
+     */
     fun sourceTrustForSourceType(sourceType: String): SourceTrust = when (sourceType.uppercase()) {
-        "SHARE", "CHAT" -> SourceTrust.USER_EXPLICIT
+        "CHAT" -> SourceTrust.USER_EXPLICIT
         else -> SourceTrust.EXTERNAL_DATA
     }
 

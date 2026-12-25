@@ -110,7 +110,10 @@ class LearningViewModel(
     private var experienceRepository: LearnedExperienceRepository? = null
     private var proposalRepository: EvolutionProposalRepository? = null
     private val briefService = BriefService()
-    private val briefHistoryStore = BriefHistoryStore(File(filesDir, BRIEF_HISTORY_FILE_NAME))
+    private val briefHistoryStore = BriefHistoryStore(
+        File(filesDir, BRIEF_HISTORY_FILE_NAME),
+        key = com.zhuli.assistant.learning.BriefHistoryCrypto.loadOrCreateKey(container.secretStore),
+    )
 
     init {
         viewModelScope.launch {

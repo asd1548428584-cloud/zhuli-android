@@ -75,6 +75,7 @@ data class WebPage(
 object PageReadCodes {
     const val INVALID_URL = "INVALID_URL"
     const val PRIVATE_ADDRESS_BLOCKED = "PRIVATE_ADDRESS_BLOCKED"
+    const val SECRET_IN_URL = "SECRET_IN_URL"
     const val FETCH_FAILED = "FETCH_FAILED"
     const val HTTP_ERROR = "HTTP_ERROR"
     const val TOO_LARGE = "TOO_LARGE"

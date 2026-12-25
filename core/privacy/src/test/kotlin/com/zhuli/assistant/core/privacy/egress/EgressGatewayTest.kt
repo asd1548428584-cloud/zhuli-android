@@ -278,6 +278,16 @@ class EgressGatewayTest {
     }
 
     @Test
+    fun internationalPhoneIsRedacted() {
+        val payload = chatPayload(messages = listOf("user" to "call +81 90 1234 5678 tomorrow"))
+        val decision = gateway.evaluate(chatRequest(payload))
+        assertThat(decision).isInstanceOf(EgressDecision.Allowed::class.java)
+        val sanitized = (decision as EgressDecision.Allowed).sanitizedPayloadJson
+        assertThat(sanitized).contains("[手机号]")
+        assertThat(sanitized).doesNotContain("90 1234 5678")
+    }
+
+    @Test
     fun ordinaryNumbersAndWordsAreNotOverRedacted() {
         val payload = chatPayload(
             messages = listOf("user" to "明天下午三点提醒我开会，订单号 202612210001，金额 128.50 元"),

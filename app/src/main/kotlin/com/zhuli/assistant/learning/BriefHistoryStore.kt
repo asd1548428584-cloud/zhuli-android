@@ -37,20 +37,30 @@ data class BriefHistoryEntry(
  * - 手工 JsonArray/JsonObject 编码（无 @Serializable 插件依赖）；
  * - 临时文件 + rename 原子替换；损坏 JSON 忽略并当作空历史；
  * - 最多保留 30 条，按新→旧；不写日志。
+ * - B1：传入 [key] 时以 AES-GCM 加密落盘（[BriefHistoryCrypto]）；旧明文在下次写入时自动加密迁移。
  */
-class BriefHistoryStore(private val file: File) {
+class BriefHistoryStore(
+    private val file: File,
+    /** B1：非空设备密钥时以 AES-GCM 加密落盘；为空保持明文（仅测试/迁移用）。 */
+    private val key: ByteArray? = null,
+) {
 
     suspend fun load(): List<BriefHistoryEntry> = withContext(Dispatchers.IO) {
         runCatching {
             if (!file.exists() || file.length() == 0L) return@runCatching emptyList()
-            BriefHistoryCodec.decode(file.readText())
+            val plain = readPlaintext(file.readText()) ?: return@runCatching emptyList()
+            BriefHistoryCodec.decode(plain)
         }.getOrDefault(emptyList())
     }
 
     suspend fun append(entry: BriefHistoryEntry) {
         withContext(Dispatchers.IO) {
             val current = runCatching {
-                if (file.exists() && file.length() > 0L) BriefHistoryCodec.decode(file.readText()) else emptyList()
+                if (file.exists() && file.length() > 0L) {
+                    readPlaintext(file.readText())?.let { BriefHistoryCodec.decode(it) } ?: emptyList()
+                } else {
+                    emptyList()
+                }
             }.getOrDefault(emptyList())
             val next = (listOf(entry) + current).take(MAX_ENTRIES)
             writeFile(BriefHistoryCodec.encode(next))
@@ -63,14 +73,23 @@ class BriefHistoryStore(private val file: File) {
         }
     }
 
+    /** 读取文件内容为明文：加密文件用 [key] 解密，明文文件原样返回（待下次写入加密）。 */
+    private fun readPlaintext(raw: String): String? =
+        if (BriefHistoryCrypto.isEncrypted(raw)) {
+            key?.let { BriefHistoryCrypto.decrypt(raw, it) }
+        } else {
+            raw
+        }
+
     private fun writeFile(text: String) {
         val dir = file.parentFile ?: File(".")
         dir.mkdirs()
         val tmp = File(dir, file.name + ".tmp")
-        tmp.writeText(text)
+        val payload = if (key != null) BriefHistoryCrypto.encrypt(text, key) else text
+        tmp.writeText(payload)
         if (!tmp.renameTo(file)) {
             // rename 失败时也尽力直接写目标文件，保证历史不因原子写失败而丢失。
-            runCatching { file.writeText(text) }
+            runCatching { file.writeText(payload) }
             runCatching { tmp.delete() }
         }
     }

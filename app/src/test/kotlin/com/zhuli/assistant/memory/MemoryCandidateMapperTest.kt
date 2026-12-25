@@ -87,14 +87,15 @@ class MemoryCandidateMapperTest {
     }
 
     @Test
-    fun keepsValidModelInferenceProposedBy() {
+    fun ignoresModelDeclaredProposedByAndDerivesFromSource() {
+        // B1：模型声明的 proposedBy 被忽略；外部来源一律推导为 EXTERNAL_DATA，不能自称 USER_EXPLICIT。
         val candidate = MemoryCandidateMapper.toCandidate(
-            rawCandidate(proposedBy = "MODEL_INFERENCE"),
+            rawCandidate(proposedBy = "USER_EXPLICIT"),
             "src-1",
             SourceTrust.EXTERNAL_DATA,
             0L,
         )
-        assertThat(candidate.proposedBy).isEqualTo(SourceTrust.MODEL_INFERENCE)
+        assertThat(candidate.proposedBy).isEqualTo(SourceTrust.EXTERNAL_DATA)
     }
 
     @Test
@@ -108,13 +109,15 @@ class MemoryCandidateMapperTest {
     }
 
     @Test
-    fun infersModelInferenceForExternalDataWithoutUserEvidence() {
+    fun derivesExternalProvenanceForExternalDataWithoutUserEvidence() {
         val raw = rawCandidate(
-            evidence = listOf(MemoryExtractionParser.RawEvidenceRef("src-1", null, "EXTERNAL_SOURCE", null)),
+            evidence = listOf(MemoryExtractionParser.RawEvidenceRef("src-1", null, "USER_STATEMENT", null)),
             proposedBy = null,
         )
         val candidate = MemoryCandidateMapper.toCandidate(raw, "src-1", SourceTrust.EXTERNAL_DATA, 0L)
-        assertThat(candidate.proposedBy).isEqualTo(SourceTrust.MODEL_INFERENCE)
+        assertThat(candidate.proposedBy).isEqualTo(SourceTrust.EXTERNAL_DATA)
+        // 关键：即便模型把 role 标成 USER_STATEMENT，外部来源证据角色也被推导为 EXTERNAL_SOURCE。
+        assertThat(candidate.evidenceRefs.first().role).isEqualTo(MemoryEvidenceRole.EXTERNAL_SOURCE)
     }
 
     @Test

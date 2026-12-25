@@ -18,7 +18,8 @@ object QuerySanitizer {
     }
 
     private val EMAIL = Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}")
-    private val PHONE = Regex("(?<![0-9])1[3-9][0-9]{9}(?![0-9])")
+    // B1：覆盖中国大陆手机号与带 + 前缀的国际号码（+81 等）。
+    private val PHONE = Regex("(?<![0-9])(?:\\+\\d{1,3}(?:[ -]?\\d){6,14}|1[3-9]\\d{9})(?![0-9])")
     private val ADDRESS_RUN = Regex("[0-9]*[\\u4e00-\\u9fff]+(?:[0-9]+[\\u4e00-\\u9fff]*)*")
     private val ADDRESS_KEYWORDS =
         listOf("省", "市", "区", "县", "镇", "村", "路", "街", "巷", "大道", "道", "小区")

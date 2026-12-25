@@ -5,6 +5,11 @@ package com.zhuli.assistant.core.memory
  *
  * 只是契约常量，不调用模型。lead 在 core:ai 的抽取调用里把 [SYSTEM_PROMPT] 与
  * [OUTPUT_JSON_SCHEMA] 拼进请求；模型输出必须经 [MemoryCandidateValidator] 落地。
+ *
+ * B1 安全修订：从输出契约中**移除** `proposedBy` 与证据 `role` 字段，
+ * 模型不得自声明信任等级或证据角色；二者的信任归属由 App 依据真实来源（sourceType/originKind）
+ * 本地推导（见 MemoryCandidateMapper）。这样外部网页/第三方消息即便在文本里自称“我”，
+ * 也无法通过 JSON 把自己标成 USER_EXPLICIT 的“用户本人陈述”。
  */
 object MemoryExtractionSchema {
 
@@ -22,6 +27,7 @@ object MemoryExtractionSchema {
         6. 证据必须指向原始来源的 sourceId 与 sourceSegmentId；没有证据的候选不得抽取。
         7. 与已有事实冲突时选择 CONFLICT，不得自行覆盖。
         8. 同一事实多个候选用 MERGE；无价值内容用 REJECT 或 NO_MEMORY。
+        9. 不要输出 proposedBy，也不要输出证据的 role；信任等级与证据角色由系统依据来源自行判定。
     """.trimIndent()
 
     /** 输出 JSON Schema（契约文本，lead 可按需转成 provider 的 schema 结构）。 */
@@ -57,18 +63,10 @@ object MemoryExtractionSchema {
                       "properties": {
                         "sourceId": { "type": "string" },
                         "sourceSegmentId": { "type": ["string", "null"] },
-                        "role": {
-                          "type": "string",
-                          "enum": ["USER_STATEMENT", "USER_CONFIRMATION", "USER_CORRECTION", "EXTERNAL_SOURCE", "ASSISTANT_STATEMENT", "SYSTEM_PROMPT", "TOOL_LOG", "MODEL_INFERENCE", "RULE_EXTRACTION"]
-                        },
                         "excerpt": { "type": ["string", "null"] }
                       },
-                      "required": ["sourceId", "role"]
+                      "required": ["sourceId"]
                     }
-                  },
-                  "proposedBy": {
-                    "type": "string",
-                    "enum": ["USER_EXPLICIT", "USER_CONFIRMED", "EXTERNAL_DATA", "ASSISTANT_OUTPUT", "SYSTEM_PROMPT", "TOOL_OUTPUT", "MODEL_INFERENCE"]
                   }
                 },
                 "required": ["action", "memoryType", "predicate", "value", "confidence", "evidenceRefs"]
@@ -91,7 +89,7 @@ object MemoryExtractionSchema {
     fun isValidScope(name: String): Boolean =
         MemoryScope.entries.any { it.name == name }
 
-    /** 证据角色名是否合法。 */
+    /** 证据角色名是否合法（用于容忍并校验模型若仍多填的 role，防止注入非法值）。 */
     fun isValidEvidenceRole(name: String): Boolean =
         MemoryEvidenceRole.entries.any { it.name == name }
 }

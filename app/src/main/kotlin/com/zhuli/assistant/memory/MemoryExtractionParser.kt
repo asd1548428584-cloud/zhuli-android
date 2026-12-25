@@ -155,23 +155,25 @@ object MemoryCandidateMapper {
         sourceTrust: SourceTrust,
         now: Long,
     ): MemoryCandidate {
+        // B1 安全修复：证据角色与 provenance 只由 App 依真实来源推导，
+        // 完全忽略模型在 JSON 中自声明的 role / proposedBy，防止外部内容被伪装成用户陈述。
         val roleFallback = MemoryPromptBuilder.evidenceRoleFor(sourceTrust)
         val evidenceRefs = raw.evidenceRefs.mapNotNull { ref ->
             if (ref.sourceId != sourceId) return@mapNotNull null
             MemoryEvidenceRef(
                 sourceId = sourceId,
                 sourceSegmentId = ref.sourceSegmentId,
-                role = parseRole(ref.role) ?: roleFallback,
-        excerpt = ref.excerpt?.takeIf { it.isNotBlank() }?.let { text ->
-            if (text.length <= MemoryPromptBuilder.EXCERPT_MAX_CHARS) {
-                text
-            } else {
-                text.take(MemoryPromptBuilder.EXCERPT_MAX_CHARS - 1) + "…"
-            }
-        },
+                role = roleFallback,
+                excerpt = ref.excerpt?.takeIf { it.isNotBlank() }?.let { text ->
+                    if (text.length <= MemoryPromptBuilder.EXCERPT_MAX_CHARS) {
+                        text
+                    } else {
+                        text.take(MemoryPromptBuilder.EXCERPT_MAX_CHARS - 1) + "…"
+                    }
+                },
             )
         }
-        val proposedBy = parseTrust(raw.proposedBy) ?: inferProposedBy(evidenceRefs, sourceTrust)
+        val proposedBy = sourceTrust
         return MemoryCandidate(
             candidateId = UUID.randomUUID().toString(),
             action = MemoryAction.valueOf(raw.action),
@@ -191,20 +193,4 @@ object MemoryCandidateMapper {
         )
     }
 
-    private fun parseRole(name: String?): MemoryEvidenceRole? =
-        name?.let { runCatching { MemoryEvidenceRole.valueOf(it) }.getOrNull() }
-
-    private fun parseTrust(name: String?): SourceTrust? =
-        name?.let { runCatching { SourceTrust.valueOf(it) }.getOrNull() }
-
-    private fun inferProposedBy(refs: List<MemoryEvidenceRef>, sourceTrust: SourceTrust): SourceTrust =
-        when (sourceTrust) {
-            SourceTrust.USER_EXPLICIT -> SourceTrust.USER_EXPLICIT
-            SourceTrust.USER_CONFIRMED -> SourceTrust.USER_CONFIRMED
-            else -> if (refs.any { it.role == MemoryEvidenceRole.USER_STATEMENT }) {
-                SourceTrust.USER_EXPLICIT
-            } else {
-                SourceTrust.MODEL_INFERENCE
-            }
-        }
 }

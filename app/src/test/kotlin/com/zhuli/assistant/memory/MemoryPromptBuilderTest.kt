@@ -54,9 +54,11 @@ class MemoryPromptBuilderTest {
     }
 
     @Test
-    fun sourceTrustMapsUserShareVsExternalData() {
-        assertThat(MemoryPromptBuilder.sourceTrustForSourceType("SHARE")).isEqualTo(SourceTrust.USER_EXPLICIT)
-        assertThat(MemoryPromptBuilder.sourceTrustForSourceType("share")).isEqualTo(SourceTrust.USER_EXPLICIT)
+    fun sourceTrustMapsChatAsUserButSharedAndExternalAsExternal() {
+        // B1：只有本应用内直接输入(CHAT)才是用户陈述；用户从其它应用分享的内容属外部未验证资料。
+        assertThat(MemoryPromptBuilder.sourceTrustForSourceType("CHAT")).isEqualTo(SourceTrust.USER_EXPLICIT)
+        assertThat(MemoryPromptBuilder.sourceTrustForSourceType("SHARE")).isEqualTo(SourceTrust.EXTERNAL_DATA)
+        assertThat(MemoryPromptBuilder.sourceTrustForSourceType("share")).isEqualTo(SourceTrust.EXTERNAL_DATA)
         assertThat(MemoryPromptBuilder.sourceTrustForSourceType("SMS")).isEqualTo(SourceTrust.EXTERNAL_DATA)
         assertThat(MemoryPromptBuilder.sourceTrustForSourceType("NOTIFICATION")).isEqualTo(SourceTrust.EXTERNAL_DATA)
     }
