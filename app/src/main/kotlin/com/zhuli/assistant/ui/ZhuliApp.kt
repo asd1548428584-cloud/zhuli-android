@@ -33,7 +33,7 @@ import com.zhuli.assistant.source.InstalledAppInfo
 enum class MainTab(val label: String, val glyph: String) {
     CHAT("对话", "聊"),
     TODAY("今日", "今"),
-    WORKBENCH("工作台", "台"),
+    WORKBENCH("计划", "台"),
     MEMORY("记忆", "忆"),
     SETTINGS("设置", "设"),
 }

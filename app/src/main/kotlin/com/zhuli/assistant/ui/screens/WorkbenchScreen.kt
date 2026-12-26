@@ -65,7 +65,7 @@ fun WorkbenchScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item { Text("工作台", style = MaterialTheme.typography.headlineSmall) }
+        item { Text("计划", style = MaterialTheme.typography.headlineSmall) }
 
         when {
             state.booting -> item {
