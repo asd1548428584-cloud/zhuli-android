@@ -1,5 +1,6 @@
 package com.zhuli.assistant.ui.screens
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -45,14 +47,18 @@ fun MemoryScreen(
     onRejectCandidate: (String) -> Unit,
     onCorrectFact: (String, String) -> Unit,
     onDeleteFact: (String) -> Unit,
+    onPurgeFact: (String) -> Unit,
+    onConfirmPurge: () -> Unit,
+    onCancelPurge: () -> Unit,
     onClearMessage: () -> Unit,
 ) {
     val editing = remember { mutableStateMapOf<String, String>() }
-    LazyColumn(
-        modifier = Modifier.fillMaxSize().testTag("screen_memory"),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().testTag("screen_memory"),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
         item { MemoryHeader(state) }
 
         item { MemorySearchBar(state, onQueryChange, onSearch) }
@@ -116,7 +122,48 @@ fun MemoryScreen(
                 isEditing = editing.containsKey(fact.id),
                 onCancelCorrection = { editing.remove(fact.id) },
                 onDelete = { onDeleteFact(fact.id) },
+                onPurge = { onPurgeFact(fact.id) },
                 busy = state.busy,
+            )
+        }
+        }
+
+        state.pendingPurge?.let { pending ->
+            AlertDialog(
+                onDismissRequest = onCancelPurge,
+                title = { Text("彻底删除这条记忆？") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            "此操作不可恢复。将永久删除该事实，以及关联的 " +
+                                "${pending.evidenceCount} 条证据、${pending.revisionCount} 条修订和 " +
+                                "${pending.embeddingCount} 条向量索引。",
+                        )
+                        Text(
+                            "仅已软删除（墓碑）的记忆可执行；点「取消」不会改动任何数据。",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = onConfirmPurge,
+                        enabled = !state.busy,
+                        modifier = Modifier.testTag("memory_purge_confirm"),
+                    ) {
+                        Text("确认彻底删除")
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = onCancelPurge,
+                        enabled = !state.busy,
+                        modifier = Modifier.testTag("memory_purge_cancel"),
+                    ) {
+                        Text("取消")
+                    }
+                },
             )
         }
     }
@@ -285,6 +332,7 @@ private fun FactCard(
     onSaveCorrection: () -> Unit,
     onCancelCorrection: () -> Unit,
     onDelete: () -> Unit,
+    onPurge: () -> Unit,
     busy: Boolean,
     isEditing: Boolean,
 ) {
@@ -323,12 +371,22 @@ private fun FactCard(
                     ) {
                         Text("纠正")
                     }
-                    OutlinedButton(
-                        onClick = onDelete,
-                        enabled = !busy && fact.status == "ACTIVE",
-                        modifier = Modifier.testTag("memory_fact_${fact.id}_delete"),
-                    ) {
-                        Text("删除")
+                    if (fact.status == "DELETED") {
+                        OutlinedButton(
+                            onClick = onPurge,
+                            enabled = !busy,
+                            modifier = Modifier.testTag("memory_fact_${fact.id}_purge"),
+                        ) {
+                            Text("彻底删除")
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = onDelete,
+                            enabled = !busy && fact.status == "ACTIVE",
+                            modifier = Modifier.testTag("memory_fact_${fact.id}_delete"),
+                        ) {
+                            Text("删除")
+                        }
                     }
                 }
             }

@@ -1,0 +1,26 @@
+package com.zhuli.assistant.core.memory
+
+/**
+ * 物理删除前的影响预览（只含计数，不携带记忆原文/证据内容）。
+ */
+data class MemoryDeletionImpact(
+    val evidenceCount: Int,
+    val revisionCount: Int,
+    val embeddingCount: Int,
+) {
+    val totalLinkedRows: Int get() = evidenceCount + revisionCount + embeddingCount
+
+    companion object {
+        val EMPTY = MemoryDeletionImpact(0, 0, 0)
+    }
+}
+
+/**
+ * P4：记忆物理删除保护规则（纯函数）。
+ *
+ * 不可逆的彻底删除只允许作用于已经软删除（DELETED 墓碑）的事实；有效/候选/被取代等
+ * 状态必须先走软删除，避免一次误触直接清掉事实、证据、修订链与向量索引。
+ */
+object MemoryDeletionPolicy {
+    fun canPurge(status: MemoryStatus): Boolean = status == MemoryStatus.DELETED
+}

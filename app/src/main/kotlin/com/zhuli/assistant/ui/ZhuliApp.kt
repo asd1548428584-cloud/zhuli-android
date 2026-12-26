@@ -82,6 +82,9 @@ fun ZhuliApp(
     onMemoryRejectCandidate: (String) -> Unit,
     onMemoryCorrectFact: (String, String) -> Unit,
     onMemoryDeleteFact: (String) -> Unit,
+    onMemoryPurgeFact: (String) -> Unit = {},
+    onMemoryConfirmPurge: () -> Unit = {},
+    onMemoryCancelPurge: () -> Unit = {},
     onMemoryClearMessage: () -> Unit,
     onInboxIgnore: (List<String>) -> Unit = {},
     onInboxRestore: (List<String>) -> Unit = {},
@@ -174,6 +177,9 @@ fun ZhuliApp(
                     onRejectCandidate = onMemoryRejectCandidate,
                     onCorrectFact = onMemoryCorrectFact,
                     onDeleteFact = onMemoryDeleteFact,
+                    onPurgeFact = onMemoryPurgeFact,
+                    onConfirmPurge = onMemoryConfirmPurge,
+                    onCancelPurge = onMemoryCancelPurge,
                     onClearMessage = onMemoryClearMessage,
                 )
                 MainTab.SETTINGS -> SettingsScreen(

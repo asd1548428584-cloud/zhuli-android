@@ -13,6 +13,7 @@ import com.zhuli.assistant.core.memory.MemoryCandidate
 import com.zhuli.assistant.core.memory.MemoryCandidateValidator
 import com.zhuli.assistant.core.memory.MemoryChangeKind
 import com.zhuli.assistant.core.memory.MemoryConflictResolver
+import com.zhuli.assistant.core.memory.MemoryDeletionPolicy
 import com.zhuli.assistant.core.memory.MemoryEvidenceRef
 import com.zhuli.assistant.core.memory.MemoryEvidenceRole
 import com.zhuli.assistant.core.memory.MemoryFact
@@ -61,6 +62,14 @@ data class MemoryFactUi(
     val updatedAt: Long,
 )
 
+/** 彻底删除前的影响预览（只含计数，不包含证据原文）。 */
+data class MemoryPurgePreviewUi(
+    val factId: String,
+    val evidenceCount: Int,
+    val revisionCount: Int,
+    val embeddingCount: Int,
+)
+
 /** 候选卡片（UI 投影）。 */
 data class MemoryCandidateUi(
     val id: String,
@@ -99,6 +108,8 @@ data class MemoryUiState(
     val searchResults: List<MemorySearchResultUi> = emptyList(),
     val busy: Boolean = false,
     val message: String? = null,
+    /** 非空时显示彻底删除确认对话框；确认前不执行任何不可逆删除。 */
+    val pendingPurge: MemoryPurgePreviewUi? = null,
     val providerConfigured: Boolean = false,
     val providerLabel: String = "",
     val embeddingSummary: String = "",
@@ -337,7 +348,7 @@ class MemoryViewModel(private val container: AppContainer) : ViewModel() {
         val ready = handle ?: return
         val repo = memoryRepository ?: return
         if (_uiState.value.busy) return
-        _uiState.update { it.copy(busy = true, message = null) }
+        _uiState.update { it.copy(busy = true, message = null, pendingPurge = null) }
         viewModelScope.launch {
             val fact = withContext(Dispatchers.IO) { repo.getFact(factId) }
             if (fact == null) {
@@ -363,6 +374,81 @@ class MemoryViewModel(private val container: AppContainer) : ViewModel() {
             }
             _uiState.update { it.copy(busy = false, message = "已删除（墓碑保留修订历史）") }
             container.notifyDataChanged()
+            refreshAll(ready)
+        }
+    }
+
+    /**
+     * 请求彻底删除：只允许 DELETED 墓碑，先加载影响预览，等待 UI 二次确认后才真正执行。
+     * 此函数本身不删除任何数据。
+     */
+    fun requestPurgeFact(factId: String) {
+        val repo = memoryRepository ?: return
+        if (_uiState.value.busy) return
+        viewModelScope.launch {
+            val preview = try {
+                withContext(Dispatchers.IO) {
+                    val fact = repo.getFact(factId)
+                    if (fact == null || !MemoryDeletionPolicy.canPurge(fact.status)) {
+                        null
+                    } else {
+                        val impact = repo.deletionImpact(factId)
+                        MemoryPurgePreviewUi(
+                            factId = factId,
+                            evidenceCount = impact.evidenceCount,
+                            revisionCount = impact.revisionCount,
+                            embeddingCount = impact.embeddingCount,
+                        )
+                    }
+                }
+            } catch (_: Exception) {
+                null
+            }
+            if (preview == null) {
+                _uiState.update {
+                    it.copy(message = "仅已删除（墓碑）的记忆可彻底删除；记录不存在、状态已变化或读取失败")
+                }
+            } else {
+                _uiState.update { it.copy(pendingPurge = preview, message = null) }
+            }
+        }
+    }
+
+    /** 取消彻底删除：仅关闭确认对话框，不动任何数据。 */
+    fun cancelPurgeFact() {
+        _uiState.update { it.copy(pendingPurge = null) }
+    }
+
+    /** 二次确认后执行不可逆清理：事实 + 证据 + 修订 + 全部空间的向量索引。 */
+    fun confirmPurgeFact() {
+        val ready = handle ?: return
+        val repo = memoryRepository ?: return
+        val pending = _uiState.value.pendingPurge ?: return
+        if (_uiState.value.busy) return
+        _uiState.update { it.copy(busy = true, message = null) }
+        viewModelScope.launch {
+            val purged = try {
+                withContext(Dispatchers.IO) {
+                    val fact = repo.getFact(pending.factId)
+                    fact != null &&
+                        MemoryDeletionPolicy.canPurge(fact.status) &&
+                        repo.deleteFactPhysically(pending.factId)
+                }
+            } catch (_: Exception) {
+                false
+            }
+            _uiState.update {
+                it.copy(
+                    busy = false,
+                    pendingPurge = null,
+                    message = if (purged) {
+                        "已彻底删除事实，并清理证据、修订与向量索引"
+                    } else {
+                        "彻底删除未执行：记录不存在、状态已变化或存储异常"
+                    },
+                )
+            }
+            if (purged) container.notifyDataChanged()
             refreshAll(ready)
         }
     }

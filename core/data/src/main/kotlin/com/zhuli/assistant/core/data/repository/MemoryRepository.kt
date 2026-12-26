@@ -16,6 +16,8 @@ import com.zhuli.assistant.core.data.db.MemoryRevisionDao
 import com.zhuli.assistant.core.data.db.MemoryRevisionEntity
 import com.zhuli.assistant.core.memory.FactEvidence
 import com.zhuli.assistant.core.memory.MemoryCandidate
+import com.zhuli.assistant.core.memory.MemoryDeletionImpact
+import com.zhuli.assistant.core.memory.MemoryDeletionPolicy
 import com.zhuli.assistant.core.memory.MemoryEntity
 import com.zhuli.assistant.core.memory.MemoryEvidenceCascadePolicy
 import com.zhuli.assistant.core.memory.MemoryEvidenceRef
@@ -161,13 +163,29 @@ class MemoryRepository(
         0
     }
 
-    /** 物理删除事实及其证据/修订/向量索引（墓碑之后的真正清理，需用户二次确认）。 */
-    suspend fun deleteFactPhysically(id: String) {
+    /** 物理删除前的影响预览：该事实关联的证据、修订、向量索引数量（按全部空间统计）。 */
+    suspend fun deletionImpact(id: String): MemoryDeletionImpact {
+        return MemoryDeletionImpact(
+            evidenceCount = evidenceDao.countFor(id),
+            revisionCount = revisionDao.forMemory(id).size,
+            embeddingCount = embeddingDao.forMemory(id).size,
+        )
+    }
+
+    /**
+     * 物理删除事实及其证据/修订/向量索引（仅允许已软删除的墓碑，需用户二次确认）。
+     *
+     * 数据层再次校验状态，防止绕过 UI 直接清理 ACTIVE/CANDIDATE 事实；不可清理时不做任何删除，
+     * 返回 false。成功时四项（ embedding/证据/修订/事实）全部清理并返回 true。
+     */
+    suspend fun deleteFactPhysically(id: String): Boolean {
+        val fact = getFact(id) ?: return false
+        if (!MemoryDeletionPolicy.canPurge(fact.status)) return false
         // A20：删除记忆必须同步清理 Embedding/证据/修订，避免残留索引可被检索复活。
         embeddingDao.deleteForMemory(id)
         evidenceDao.deleteForMemory(id)
         revisionDao.deleteForMemory(id)
-        factDao.delete(id)
+        return factDao.delete(id) > 0
     }
 
     // ---- 证据 ----

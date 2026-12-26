@@ -8,6 +8,7 @@ import com.google.common.truth.Truth.assertThat
 import com.zhuli.assistant.core.data.db.ZhuliDatabase
 import com.zhuli.assistant.core.data.repository.MemoryRepository
 import com.zhuli.assistant.core.memory.MemoryCandidate
+import com.zhuli.assistant.core.memory.MemoryDeletionImpact
 import com.zhuli.assistant.core.memory.MemoryEntity
 import com.zhuli.assistant.core.memory.MemoryEvidenceRef
 import com.zhuli.assistant.core.memory.MemoryEvidenceRole
@@ -180,7 +181,7 @@ class MemoryPersistenceTest {
     }
 
     @Test
-    fun deleteFactPhysicallyCascadesEvidenceAndRevision() = runBlocking {
+    fun deleteFactPhysicallyRequiresTombstoneAndCascadesEvidenceAndRevision() = runBlocking {
         repo.upsertFact(
             MemoryFact(
                 id = "fact-4",
@@ -209,12 +210,25 @@ class MemoryPersistenceTest {
             ),
         )
         repo.putEmbedding("fact-4", "space-1", floatArrayOf(0.1f, 0.2f))
-        repo.deleteFactPhysically("fact-4")
+        assertThat(repo.deletionImpact("fact-4"))
+            .isEqualTo(MemoryDeletionImpact(evidenceCount = 1, revisionCount = 1, embeddingCount = 1))
+        // 数据层同样拒绝直接物理删除 ACTIVE 事实，且不改动任何关联行。
+        assertThat(repo.deleteFactPhysically("fact-4")).isFalse()
+        assertThat(repo.getFact("fact-4")).isNotNull()
+        assertThat(repo.evidenceFor("fact-4")).hasSize(1)
+        assertThat(repo.revisionsFor("fact-4")).hasSize(1)
+        assertThat(repo.getEmbeddingsFor("fact-4")).hasSize(1)
+        // 先软删除（墓碑），二次确认后的彻底删除才会清理关联数据。
+        assertThat(repo.tombstone("fact-4", "用户确认彻底删除")).isTrue()
+        assertThat(repo.deleteFactPhysically("fact-4")).isTrue()
         assertThat(repo.getFact("fact-4")).isNull()
         assertThat(repo.evidenceFor("fact-4")).isEmpty()
         assertThat(repo.revisionsFor("fact-4")).isEmpty()
         // A20：物理删除必须级联清理向量索引，避免残留 Embedding 被检索复活。
         assertThat(repo.getEmbeddingsFor("fact-4")).isEmpty()
+        assertThat(repo.deletionImpact("fact-4").totalLinkedRows).isEqualTo(0)
+        // 已不存在的 id 幂等返回 false。
+        assertThat(repo.deleteFactPhysically("fact-4")).isFalse()
     }
 
     @Test
