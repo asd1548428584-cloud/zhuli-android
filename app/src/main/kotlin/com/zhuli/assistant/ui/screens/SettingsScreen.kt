@@ -254,9 +254,10 @@ private fun SettingsHome(state: AppUiState, onOpen: (SettingsPage) -> Unit) {
 @Composable
 private fun SettingsMessage(state: AppUiState) {
     if (state.actionMessage.isNotBlank()) {
+        val isError = listOf("失败", "错误", "不可", "未保存", "拒绝", "无法").any { it in state.actionMessage }
         Text(
             state.actionMessage,
-            color = MaterialTheme.colorScheme.error,
+            color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
             style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.testTag("settings_message"),
         )

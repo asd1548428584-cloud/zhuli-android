@@ -72,6 +72,8 @@ fun ZhuliApp(
     onChatDismissWebPage: () -> Unit = {},
     onChatNewConversation: () -> Unit = {},
     onChatSelectConversation: (String) -> Unit = {},
+    onChatApprovePendingWrite: () -> Unit = {},
+    onChatDenyPendingWrite: () -> Unit = {},
     onMemoryQueryChange: (String) -> Unit,
     onMemorySearch: () -> Unit,
     onMemoryExtractLatest: () -> Unit,
@@ -136,6 +138,8 @@ fun ZhuliApp(
                     onDismissWebPage = onChatDismissWebPage,
                     onNewConversation = onChatNewConversation,
                     onSelectConversation = onChatSelectConversation,
+                    onApprovePendingWrite = onChatApprovePendingWrite,
+                    onDenyPendingWrite = onChatDenyPendingWrite,
                 )
                 MainTab.WORKBENCH -> WorkbenchScreen(
                     state = state,

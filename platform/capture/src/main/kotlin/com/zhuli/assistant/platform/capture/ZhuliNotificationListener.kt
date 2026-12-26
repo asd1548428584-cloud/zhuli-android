@@ -12,7 +12,8 @@ import com.zhuli.assistant.core.model.feedback.SourceOrigin
  * - 只在 [onListenerConnected] 后处理；断开只停止处理并 requestRebind（SecurityException 捕获）；
  * - 权限已授予 ≠ 实际连接：[NotificationListenerState] 分开记录两层状态；
  * - 快速解析：不调用 AI、不阻塞；噪声过滤 + 白名单 + 硬红线早筛后交给 sink；
- * - 同一通知更新（同 key）相同内容去重；删除通知不删源数据（no-op）。
+ * - 同一通知更新（同 key）相同内容去重；同 key 内容变化生成新 sourceKey 入库，
+ *   新内容不会被 sink 的唯一索引永久丢弃；删除通知不删源数据（no-op）。
  */
 class ZhuliNotificationListener : NotificationListenerService() {
 
@@ -51,7 +52,9 @@ class ZhuliNotificationListener : NotificationListenerService() {
                 CapturedSource(
                     sourceType = CaptureSourceType.NOTIFICATION,
                     sourceRef = NotificationParser.sourceRefOf(payload.key, payload.postTime, hash),
-                    sourceKey = NotificationParser.sourceKeyOf(payload.packageName, payload.key),
+                    // P3：sourceKey 纳入内容哈希短尾——同 key 同内容幂等去重，
+                    // 同 key 内容变化生成新键入库，不被 sink 的唯一索引永久丢弃。
+                    sourceKey = NotificationParser.sourceKeyOf(payload.packageName, payload.key, hash),
                     capturedAt = payload.postTime,
                     contentType = "text/plain",
                     contentText = content,

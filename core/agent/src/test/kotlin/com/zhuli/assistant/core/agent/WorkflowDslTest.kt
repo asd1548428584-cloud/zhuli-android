@@ -121,4 +121,143 @@ class WorkflowDslTest {
         )
         assertThat(validation).isEqualTo(WorkflowValidation.Rejected(listOf("STEP_TOOL_NOT_REGISTERED:unregistered.tool")))
     }
+
+    @Test
+    fun conditionTrueTakesBranchOnTrueAndSkipsOtherBranch() {
+        val invoker = RecordingInvoker()
+        val executor = WorkflowExecutor(invoker, WorkflowValidator(registry), registry)
+        val result = executor.execute(
+            workflow(listOf(
+                SkillStep("c", SkillStepType.CONDITION, condition = "input.status == 'done'",
+                    branchOnTrue = "then", branchOnFalse = "else"),
+                SkillStep("else", SkillStepType.TOOL_CALL, toolId = "calendar.read"),
+                SkillStep("then", SkillStepType.TOOL_CALL, toolId = "calendar.read"),
+            )),
+            input = mapOf("status" to "done"),
+        )
+        assertThat(result.failure).isNull()
+        assertThat(result.executedSteps).containsExactly("c", "then").inOrder()
+        assertThat(invoker.calls).containsExactly("then")
+    }
+
+    @Test
+    fun conditionFalseTakesBranchOnFalseAndSkipsOtherBranch() {
+        val invoker = RecordingInvoker()
+        val executor = WorkflowExecutor(invoker, WorkflowValidator(registry), registry)
+        val result = executor.execute(
+            workflow(listOf(
+                SkillStep("c", SkillStepType.CONDITION, condition = "input.status == 'done'",
+                    branchOnTrue = "then", branchOnFalse = "else"),
+                SkillStep("else", SkillStepType.TOOL_CALL, toolId = "calendar.read"),
+                SkillStep("then", SkillStepType.TOOL_CALL, toolId = "calendar.read"),
+            )),
+            input = mapOf("status" to "pending"),
+        )
+        assertThat(result.failure).isNull()
+        assertThat(result.executedSteps).containsExactly("c", "else").inOrder()
+        assertThat(invoker.calls).containsExactly("else")
+    }
+
+    @Test
+    fun conditionWithoutBranchesContinuesLinearly() {
+        val invoker = RecordingInvoker()
+        val executor = WorkflowExecutor(invoker, WorkflowValidator(registry), registry)
+        val steps = listOf(
+            SkillStep("c", SkillStepType.CONDITION, condition = "input.status == 'done'"),
+            SkillStep("s1", SkillStepType.TOOL_CALL, toolId = "calendar.read"),
+        )
+        // 两侧均无分支：条件为真、条件为假都顺序继续
+        val trueResult = executor.execute(workflow(steps), input = mapOf("status" to "done"))
+        assertThat(trueResult.failure).isNull()
+        assertThat(trueResult.executedSteps).containsExactly("c", "s1").inOrder()
+        val falseResult = executor.execute(workflow(steps), input = mapOf("status" to "pending"))
+        assertThat(falseResult.failure).isNull()
+        assertThat(falseResult.executedSteps).containsExactly("c", "s1").inOrder()
+        assertThat(invoker.calls).containsExactly("s1", "s1").inOrder()
+    }
+
+    @Test
+    fun conditionCanBranchOnEarlierToolOutput() {
+        val invoker = RecordingInvoker()
+        val executor = WorkflowExecutor(invoker, WorkflowValidator(registry), registry)
+        val result = executor.execute(
+            workflow(listOf(
+                SkillStep("s1", SkillStepType.TOOL_CALL, toolId = "calendar.read"),
+                SkillStep("c", SkillStepType.CONDITION, condition = "steps.s1.output == 'done:s1'",
+                    branchOnTrue = "a", branchOnFalse = "b"),
+                SkillStep("a", SkillStepType.TEXT_TEMPLATE, template = "ok"),
+                SkillStep("b", SkillStepType.TEXT_TEMPLATE, template = "no"),
+            )),
+            input = emptyMap(),
+        )
+        assertThat(result.failure).isNull()
+        assertThat(result.executedSteps).containsExactly("s1", "c", "a").inOrder()
+        assertThat(invoker.calls).containsExactly("s1")
+    }
+
+    @Test
+    fun unknownBranchTargetIsRejectedBeforeExecution() {
+        val invoker = RecordingInvoker()
+        val executor = WorkflowExecutor(invoker, WorkflowValidator(registry), registry)
+        val result = executor.execute(
+            workflow(listOf(
+                SkillStep("c", SkillStepType.CONDITION, condition = "input.status == 'done'",
+                    branchOnTrue = "missing"),
+                SkillStep("s1", SkillStepType.TOOL_CALL, toolId = "calendar.read"),
+            )),
+            input = mapOf("status" to "done"),
+        )
+        assertThat(result.failure).startsWith("INVALID_WORKFLOW:")
+        assertThat(result.failure).contains("UNKNOWN_BRANCH_TARGET:missing")
+        assertThat(invoker.calls).isEmpty()
+
+        val validation = WorkflowValidator(registry).validate(
+            workflow(listOf(
+                SkillStep("c", SkillStepType.CONDITION, condition = "input.status == 'done'",
+                    branchOnFalse = "also-missing"),
+            )),
+        )
+        assertThat(validation).isEqualTo(
+            WorkflowValidation.Rejected(listOf("UNKNOWN_BRANCH_TARGET:also-missing")),
+        )
+    }
+
+    @Test
+    fun backwardOrSelfBranchTargetIsRejected() {
+        val selfReference = WorkflowValidator(registry).validate(
+            workflow(listOf(
+                SkillStep("c", SkillStepType.CONDITION, condition = "input.status == 'done'",
+                    branchOnTrue = "c"),
+                SkillStep("s1", SkillStepType.TOOL_CALL, toolId = "calendar.read"),
+            )),
+        )
+        assertThat(selfReference).isEqualTo(
+            WorkflowValidation.Rejected(listOf("BRANCH_TARGET_NOT_FORWARD:0->c")),
+        )
+
+        val backward = WorkflowValidator(registry).validate(
+            workflow(listOf(
+                SkillStep("s1", SkillStepType.TOOL_CALL, toolId = "calendar.read"),
+                SkillStep("c", SkillStepType.CONDITION, condition = "input.status == 'done'",
+                    branchOnFalse = "s1"),
+            )),
+        )
+        assertThat(backward).isEqualTo(
+            WorkflowValidation.Rejected(listOf("BRANCH_TARGET_NOT_FORWARD:1->s1")),
+        )
+
+        val invoker = RecordingInvoker()
+        val executor = WorkflowExecutor(invoker, WorkflowValidator(registry), registry)
+        val result = executor.execute(
+            workflow(listOf(
+                SkillStep("c", SkillStepType.CONDITION, condition = "input.status == 'done'",
+                    branchOnTrue = "c"),
+                SkillStep("s1", SkillStepType.TOOL_CALL, toolId = "calendar.read"),
+            )),
+            input = mapOf("status" to "done"),
+        )
+        assertThat(result.failure).startsWith("INVALID_WORKFLOW:")
+        assertThat(result.failure).contains("BRANCH_TARGET_NOT_FORWARD")
+        assertThat(invoker.calls).isEmpty()
+    }
 }

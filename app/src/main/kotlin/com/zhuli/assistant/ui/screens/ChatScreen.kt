@@ -40,6 +40,8 @@ import com.zhuli.assistant.core.data.repository.StoredRole
 import com.zhuli.assistant.ui.AppUiState
 import com.zhuli.assistant.ui.AppViewModel
 import com.zhuli.assistant.ui.ChatMessageUi
+import com.zhuli.assistant.ui.ChatPendingWriteUi
+import com.zhuli.assistant.ui.ChatToolCallUi
 import com.zhuli.assistant.ui.ChatUiState
 import com.zhuli.assistant.ui.ChatWebPageUi
 import com.zhuli.assistant.ui.ChatWebSourceUi
@@ -56,6 +58,8 @@ fun ChatScreen(
     onDismissWebPage: () -> Unit,
     onNewConversation: () -> Unit,
     onSelectConversation: (String) -> Unit,
+    onApprovePendingWrite: () -> Unit = {},
+    onDenyPendingWrite: () -> Unit = {},
 ) {
     Column(modifier = Modifier.fillMaxSize().testTag("screen_chat")) {
         if (!chatState.loading && appState.bootBlockedCode == null) {
@@ -82,7 +86,7 @@ fun ChatScreen(
                     }
                 }
 
-                else -> ChatMessageList(chatState, onDismissWebPage)
+                else -> ChatMessageList(chatState, onDismissWebPage, onApprovePendingWrite, onDenyPendingWrite)
             }
         }
         if (!chatState.loading && appState.bootBlockedCode == null) {
@@ -164,7 +168,12 @@ private fun budgetLine(state: ChatUiState): String {
 }
 
 @Composable
-private fun ChatMessageList(state: ChatUiState, onDismissWebPage: () -> Unit) {
+private fun ChatMessageList(
+    state: ChatUiState,
+    onDismissWebPage: () -> Unit,
+    onApprovePendingWrite: () -> Unit,
+    onDenyPendingWrite: () -> Unit,
+) {
     LazyColumn(
         modifier = Modifier.fillMaxSize().testTag("chat_messages"),
         contentPadding = PaddingValues(16.dp),
@@ -194,6 +203,89 @@ private fun ChatMessageList(state: ChatUiState, onDismissWebPage: () -> Unit) {
         }
         items(state.messages, key = { it.id }) { message ->
             MessageBubble(message)
+        }
+        items(state.toolCalls, key = { "tool-${it.id}" }) { tool ->
+            ChatToolCallCard(tool)
+        }
+        state.pendingWrite?.let { pending ->
+            item(key = "pending-write-${pending.approvalId}") {
+                ChatPendingWriteCard(pending, onApprovePendingWrite, onDenyPendingWrite)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatToolCallCard(tool: ChatToolCallUi) {
+    val statusText = when (tool.status) {
+        "SUCCEEDED", "COMPLETED" -> "已完成"
+        "WAITING_APPROVAL" -> "等待批准"
+        "REJECTED" -> "已拒绝"
+        "FAILED" -> "失败"
+        else -> tool.status
+    }
+    Card(modifier = Modifier.fillMaxWidth().testTag("chat_tool_call_${tool.id}")) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Text("工具调用 · ${tool.toolName} · $statusText", style = MaterialTheme.typography.titleSmall)
+            if (tool.summary.isNotBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    tool.summary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatPendingWriteCard(
+    pending: ChatPendingWriteUi,
+    onApprove: () -> Unit,
+    onDeny: () -> Unit,
+) {
+    val expired = pending.expiresAt > 0L && pending.expiresAt <= System.currentTimeMillis()
+    val expiry = if (pending.expiresAt > 0L) {
+        java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault())
+            .format(java.util.Date(pending.expiresAt))
+    } else {
+        "—"
+    }
+    Card(modifier = Modifier.fillMaxWidth().testTag("chat_write_preview")) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Text("写操作待批准 · ${pending.toolName}", style = MaterialTheme.typography.titleSmall)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "参数摘要：${pending.argSummary}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                "风险：${pending.riskLevel} · 批准仅对这一次参数生效 · 有效期至 $expiry",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (expired) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "审批已过期，不会执行。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = onApprove,
+                    enabled = !expired,
+                    modifier = Modifier.testTag("chat_write_approve"),
+                ) { Text("批准并执行") }
+                OutlinedButton(
+                    onClick = onDeny,
+                    modifier = Modifier.testTag("chat_write_deny"),
+                ) { Text("拒绝") }
+            }
         }
     }
 }
@@ -407,6 +499,7 @@ fun friendlyError(code: String?): String = when (code) {
     "DAILY_LIMIT_REACHED" -> "已达每日 API 预算上限，本地已暂停新的请求"
     "MONTHLY_LIMIT_REACHED" -> "已达每月 API 预算上限，本地已暂停新的请求"
     "PER_TASK_LIMIT_REACHED" -> "已达单任务模型调用上限"
+    "TOOL_CALL_LOOP_STOPPED" -> "检测到重复工具调用，已停止以避免循环"
     "CANCELLED" -> "已取消"
     else -> "请求失败：$code"
 }

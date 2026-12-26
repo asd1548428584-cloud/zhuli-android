@@ -23,6 +23,7 @@ import com.zhuli.assistant.core.agent.ToolDescriptor
 import com.zhuli.assistant.core.agent.ToolExecution
 import com.zhuli.assistant.core.agent.ToolRegistry
 import com.zhuli.assistant.core.agent.TaskPolicy
+import com.zhuli.assistant.core.model.policy.RiskLevel
 import com.zhuli.assistant.core.data.db.AgentStepEntity
 import com.zhuli.assistant.core.data.repository.AgentTaskRepository
 import com.zhuli.assistant.core.data.repository.ApprovalRepository
@@ -32,12 +33,24 @@ import com.zhuli.assistant.core.data.repository.ToolExecutionRepository
 import com.zhuli.assistant.di.AppContainer
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 import java.util.UUID
 
 sealed interface AgentOutcome {
     data class Planned(val taskId: String, val summary: String, val stepCount: Int) : AgentOutcome
 
-    data class WaitingApproval(val taskId: String, val approvalId: String, val toolName: String) : AgentOutcome
+    data class WaitingApproval(
+        val taskId: String,
+        val approvalId: String,
+        val toolName: String,
+        val argSummary: String = "",
+        val riskLevel: String = "R2",
+        val expiresAt: Long = 0L,
+    ) : AgentOutcome
 
     data class Completed(val taskId: String) : AgentOutcome
 
@@ -117,6 +130,10 @@ class AgentRuntime(
 
     // ---- 计划 ----
 
+    /** 工具风险等级单一事实源（未知工具按 R3 fail-closed）。 */
+    fun riskLevelOf(toolId: String): String =
+        toolRegistry.descriptorOf(toolId)?.riskLevel?.name ?: "R3"
+
     suspend fun planTask(goal: String): AgentOutcome {
         val clean = goal.trim()
         if (clean.isEmpty()) return AgentOutcome.Rejected("MISSING_GOAL")
@@ -176,6 +193,79 @@ class AgentRuntime(
                 AgentOutcome.Rejected(outcome.code)
             }
         }
+    }
+
+    /**
+     * P2：聊天中模型直接提出的一次写工具调用。
+     *
+     * 不执行副作用：创建单步任务与计划，委托给 [executeTask] 走同一条
+     * PolicyEngine → ApprovalBinder → 持久化审批路径；R2 只能返回 WaitingApproval。
+     */
+    suspend fun requestDirectToolCall(
+        toolId: String,
+        args: Map<String, String>,
+        goal: String,
+    ): AgentOutcome {
+        val descriptor = toolRegistry.descriptorOf(toolId)
+            ?: return AgentOutcome.Rejected("TOOL_NOT_REGISTERED")
+        if (descriptor.riskLevel != RiskLevel.R2) {
+            return AgentOutcome.Rejected("TOOL_NOT_APPROVABLE")
+        }
+        val now = System.currentTimeMillis()
+        val taskId = "task-" + UUID.randomUUID()
+        val cleanGoal = goal.trim().take(200).ifEmpty { "聊天中请求：${descriptor.name}" }
+        taskRepository.createTask(
+            AgentTask(
+                id = taskId,
+                goal = cleanGoal,
+                status = TaskStatus.CREATED,
+                createdAt = now,
+                updatedAt = now,
+            ),
+        )
+        if (!taskRepository.transition(taskId, TaskStatus.PLANNING, now)) {
+            return AgentOutcome.Rejected("ILLEGAL_TRANSITION")
+        }
+        val planJson = buildJsonObject {
+            put("summary", "聊天中请求：${descriptor.name}")
+            putJsonArray("steps") {
+                addJsonObject {
+                    put("toolId", toolId)
+                    put("reason", descriptor.name)
+                    putJsonObject("args") {
+                        args.forEach { (key, value) -> put(key, value) }
+                    }
+                }
+            }
+        }.toString()
+        taskRepository.savePlan(
+            AgentTaskRepository.StoredPlan(
+                id = "plan-" + UUID.randomUUID(),
+                taskId = taskId,
+                version = 1,
+                status = "READY",
+                planJson = planJson,
+                createdAt = now,
+                updatedAt = now,
+            ),
+        )
+        taskRepository.addStep(
+            AgentStepEntity(
+                id = stepDbId(taskId, "s1"),
+                taskId = taskId,
+                stepId = "s1",
+                stepIndex = 0,
+                toolId = toolId,
+                status = "PENDING",
+                title = descriptor.name,
+                inputSummary = safeArgSummary(args),
+                createdAt = now,
+            ),
+        )
+        if (!taskRepository.transition(taskId, TaskStatus.READY, System.currentTimeMillis())) {
+            return AgentOutcome.Rejected("ILLEGAL_TRANSITION")
+        }
+        return executeTask(taskId)
     }
 
     // ---- 执行 ----
@@ -250,7 +340,14 @@ class AgentRuntime(
                     approvalRepository.insert(approval, AgentArgsCodec.encode(step.args))
                     markStep(task.id, step.stepId, "WAITING_APPROVAL")
                     taskRepository.transition(task.id, TaskStatus.WAITING_APPROVAL, now)
-                    return AgentOutcome.WaitingApproval(task.id, approval.approvalId, descriptor.name)
+                    return AgentOutcome.WaitingApproval(
+                        taskId = task.id,
+                        approvalId = approval.approvalId,
+                        toolName = descriptor.name,
+                        argSummary = safeArgSummary(step.args),
+                        riskLevel = approval.riskLevel.name,
+                        expiresAt = approval.expiresAt,
+                    )
                 }
 
                 PolicyDecisionKind.DENY -> {

@@ -10,7 +10,8 @@ import android.provider.Telephony
  *
  * - 只监听 SMS_RECEIVED（不监听 SMS_DELIVER，避免与默认短信应用重复）；
  * - 只本地存储，不调用 AI；权限不足/来源未启用时安全 no-op；
- * - 收到即保存，重复由 sink 去重。
+ * - 收到即保存，重复由 sink 去重；sourceKey = sender+timestamp+内容哈希短尾
+ *   （[CaptureKeyFactory.smsSourceKey]），同正文幂等、同毫秒不同正文互不吞；
  */
 class SmsCaptureReceiver : BroadcastReceiver() {
 
@@ -36,7 +37,9 @@ class SmsCaptureReceiver : BroadcastReceiver() {
             val capture = CapturedSource(
                 sourceType = CaptureSourceType.SMS,
                 sourceRef = "sms:$sender:$timestamp",
-                sourceKey = "sms:$sender:$timestamp",
+                // P3：sender+timestamp 基础上追加内容哈希短尾——同发送人同毫秒的不同短信
+                // 不再被 sink 的 sourceKey 唯一索引吞掉；同正文仍幂等去重。
+                sourceKey = CaptureKeyFactory.smsSourceKey(sender, timestamp, sanitized),
                 capturedAt = timestamp,
                 contentType = "text/plain",
                 contentText = sanitized,

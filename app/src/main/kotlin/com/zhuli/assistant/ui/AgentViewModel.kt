@@ -243,7 +243,7 @@ class AgentViewModel(
                                     title = step.title ?: step.toolId ?: "步骤",
                                     toolId = step.toolId ?: "",
                                     status = step.status,
-                                    riskLevel = stepRiskLevel(step.toolId),
+                                    riskLevel = runtime?.riskLevelOf(step.toolId.orEmpty()) ?: "R3",
                                     inputSummary = step.inputSummary,
                                     outputSummary = step.outputSummary,
                                     errorCode = step.errorCode,
@@ -286,8 +286,3 @@ class AgentViewModel(
 }
 
 /** 步骤风险等级：注册表风险；未注册工具显示 R3（计划已校验，正常不会出现）。 */
-fun stepRiskLevel(toolId: String?): String = when (toolId) {
-    "search_memory", "list_reminders", "list_calendar" -> "R0"
-    "create_reminder", "create_calendar_event", "delete_calendar_event" -> "R2"
-    else -> "R3"
-}

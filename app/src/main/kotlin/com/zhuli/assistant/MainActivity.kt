@@ -77,6 +77,8 @@ class MainActivity : ComponentActivity() {
                         onChatDismissWebPage = chatViewModel::dismissWebPage,
                         onChatNewConversation = chatViewModel::startNewConversation,
                         onChatSelectConversation = chatViewModel::selectConversation,
+                        onChatApprovePendingWrite = chatViewModel::approvePendingWrite,
+                        onChatDenyPendingWrite = chatViewModel::denyPendingWrite,
                         onMemoryQueryChange = memoryViewModel::updateQuery,
                         onMemorySearch = memoryViewModel::search,
                         onMemoryExtractLatest = memoryViewModel::extractLatest,

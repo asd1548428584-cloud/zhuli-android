@@ -35,7 +35,16 @@ fun TodayScreen(state: AppUiState, modifier: Modifier = Modifier) {
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (state.booting) {
+        if (state.bootBlockedCode != null) {
+            item {
+                InfoCard(title = "今日暂不可用", modifier = Modifier.testTag("today_error")) {
+                    Text(
+                        "数据库未就绪，已按 fail-closed 停止加载：${state.bootBlockedCode}",
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        } else if (state.booting) {
             item {
                 Text(
                     text = "加载中…",
@@ -144,6 +153,12 @@ private fun TodayInboxCard(state: AppUiState) {
 private fun TodayParcelsCard(state: AppUiState) {
     InfoCard(title = "快递", modifier = Modifier.testTag("today_parcels")) {
         val parcels = state.parcels
+        Text(
+            "仅识别运单号并按本地来源归并，未接入官方物流轨迹。",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(4.dp))
         if (parcels.isEmpty()) {
             EmptyState(message = "暂无快递")
         } else {

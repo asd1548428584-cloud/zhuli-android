@@ -46,8 +46,20 @@ object NotificationParser {
     /**
      * 构造去重键：packageName + 通知 key。
      * 完整去重键 = "$sourceKey:$contentHash"，由调用方拼接。
+     *
+     * @deprecated 不含内容哈希：同一通知 key 内容变化后新内容会被 sink 的 sourceKey
+     *             唯一索引永久丢弃。请使用三参 [sourceKeyOf] 重载。
      */
+    @Deprecated("Use sourceKeyOf(packageName, key, contentHash) so content changes are not dropped", ReplaceWith("sourceKeyOf(packageName, key, contentHash)"), DeprecationLevel.WARNING)
     fun sourceKeyOf(packageName: String, key: String): String = "$packageName:$key"
+
+    /**
+     * 构造内容敏感去重键：packageName + 通知 key + 内容哈希短尾。
+     * 同 key 同内容 → 同键 → sink 幂等去重；同 key 内容变化 → 新键 → 新内容正常入库，
+     * 不会被唯一索引吞掉。完整去重键仍由调用方拼接 "$sourceKey:$contentHash"。
+     */
+    fun sourceKeyOf(packageName: String, key: String, contentHash: String): String =
+        "$packageName:$key:${contentHash.take(CaptureKeyFactory.CONTENT_HASH_TAIL)}"
 
     /**
      * sourceRef：`notification:$key:$postTime`；postTime 为 0 时退化为内容哈希尾段。

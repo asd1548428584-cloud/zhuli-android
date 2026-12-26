@@ -135,4 +135,15 @@ class NotificationPayloadTest {
         assertThat(NotificationParser.sourceRefOf("key|1", 0L, "abcdef123456"))
             .isEqualTo("notification:key|1:abcdef123456")
     }
+
+    @Test
+    fun `content sensitive sourceKey embeds content hash tail`() {
+        val hash = NotificationPayloadSynthesis.contentHash("content v1")
+        assertThat(NotificationParser.sourceKeyOf("com.a", "key|1", hash))
+            .isEqualTo("com.a:key|1:${hash.take(16)}")
+        // 同 key 内容变化 → 新键，新内容不被唯一索引吞掉。
+        val changed = NotificationPayloadSynthesis.contentHash("content v2")
+        assertThat(NotificationParser.sourceKeyOf("com.a", "key|1", changed))
+            .isNotEqualTo(NotificationParser.sourceKeyOf("com.a", "key|1", hash))
+    }
 }

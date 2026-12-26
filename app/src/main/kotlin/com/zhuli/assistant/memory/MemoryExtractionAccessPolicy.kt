@@ -20,6 +20,8 @@ class MemoryExtractionAccessPolicy(
         if (source == null || source.deletedAt != null) return false
         // 用户在应用内直接输入的对话内容已随聊天发往云端模型，其自动记忆抽取与聊天同等授权。
         if (source.sourceType.equals("CHAT", ignoreCase = true)) return true
-        return dataSourceConfig.isApiAllowed(source.sourceType)
+        // 来源采集开关关闭后，即使历史任务已入队，也不得继续把该来源数据送出云端。
+        return dataSourceConfig.isEnabled(source.sourceType) &&
+            dataSourceConfig.isApiAllowed(source.sourceType)
     }
 }

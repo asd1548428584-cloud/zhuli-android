@@ -27,6 +27,7 @@ import com.zhuli.assistant.ui.AgentTaskView
 import com.zhuli.assistant.ui.ApprovalView
 import com.zhuli.assistant.ui.AgentUiState
 import com.zhuli.assistant.ui.components.EmptyState
+import com.zhuli.assistant.ui.theme.ZhuliDesign
 
 /**
  * A7/A8 工作台 Agent 区域：任务与审批。
@@ -255,6 +256,13 @@ private fun StepLine(step: AgentStepView, isPendingApproval: Boolean) {
 
 @Composable
 private fun ApprovalCard(approval: ApprovalView, onApprove: (String) -> Unit, onDeny: (String) -> Unit) {
+    val expired = approval.expiresAt > 0L && approval.expiresAt <= System.currentTimeMillis()
+    val expiryText = if (approval.expiresAt > 0L) {
+        java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault())
+            .format(java.util.Date(approval.expiresAt))
+    } else {
+        "—"
+    }
     Card(
         modifier = Modifier.fillMaxWidth().testTag("agent_approval_${approval.approvalId}"),
     ) {
@@ -277,10 +285,17 @@ private fun ApprovalCard(approval: ApprovalView, onApprove: (String) -> Unit, on
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.tertiary,
             )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                if (expired) "审批已过期（$expiryText），不会执行。" else "有效期至 $expiryText",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (expired) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             Spacer(Modifier.height(12.dp))
             Row {
                 Button(
                     onClick = { onApprove(approval.approvalId) },
+                    enabled = !expired,
                     modifier = Modifier.testTag("agent_approve_${approval.approvalId}"),
                 ) {
                     Text("批准")
@@ -288,6 +303,7 @@ private fun ApprovalCard(approval: ApprovalView, onApprove: (String) -> Unit, on
                 Spacer(Modifier.width(8.dp))
                 OutlinedButton(
                     onClick = { onDeny(approval.approvalId) },
+                    enabled = !expired,
                     modifier = Modifier.testTag("agent_deny_${approval.approvalId}"),
                 ) {
                     Text("拒绝")
@@ -299,7 +315,7 @@ private fun ApprovalCard(approval: ApprovalView, onApprove: (String) -> Unit, on
 
 @Composable
 private fun statusColor(status: String): androidx.compose.ui.graphics.Color = when (status) {
-    "SUCCEEDED", "COMPLETED", "READY" -> androidx.compose.ui.graphics.Color(0xFF2E7D32)
+    "SUCCEEDED", "COMPLETED", "READY" -> ZhuliDesign.Success
     "FAILED", "DENIED", "UNKNOWN" -> MaterialTheme.colorScheme.error
     "WAITING_APPROVAL" -> MaterialTheme.colorScheme.primary
     else -> MaterialTheme.colorScheme.onSurfaceVariant
