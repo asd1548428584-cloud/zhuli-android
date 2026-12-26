@@ -65,6 +65,7 @@ class ListCalendarTool(
 /** R2 create_calendar_event：写 CalendarContract.Events（需 WRITE_CALENDAR + 逐次审批）。 */
 class CreateCalendarEventTool(
     private val context: Context,
+    private val reader: CalendarReader = CalendarReader(context),
     override val descriptor: ToolDescriptor = descriptorCreateCalendarEvent(),
 ) : AgentTool {
     override suspend fun execute(args: Map<String, String>): AgentToolResult {
@@ -82,12 +83,30 @@ class CreateCalendarEventTool(
         if (title.isEmpty() || begin == null || begin <= 0L || end == null || end <= 0L) {
             return AgentToolResult(ok = false, summary = "事件参数无效（title/beginEpochMillis/endEpochMillis 必填）", code = "INVALID_EVENT_ARGS")
         }
-        if (end < begin) {
-            return AgentToolResult(ok = false, summary = "结束时间不能早于开始时间", code = "INVALID_EVENT_RANGE")
+        val timeRejection = AgentTimeGuard.validateEventWindow(begin, end, System.currentTimeMillis())
+        if (timeRejection != null) {
+            return AgentToolResult(ok = false, summary = timeRejection.summary, code = timeRejection.code)
         }
         return try {
             val calendarId = pickCalendarId()
                 ?: return AgentToolResult(ok = false, summary = "没有可用的日历账户", code = "NO_CALENDAR_ACCOUNT")
+            val conflictNote = if (hasReadCalendarPermission()) {
+                val conflicts = AgentTimeGuard.conflicts(
+                    reader.readUpcoming(daysAhead = 30, limit = 200),
+                    begin,
+                    end,
+                )
+                if (conflicts.isNotEmpty()) {
+                    return AgentToolResult(
+                        ok = false,
+                        summary = "该时间与已有日程冲突：${AgentTimeGuard.conflictSummary(conflicts)}。请先调整时间或处理冲突日程。",
+                        code = "CONFLICTED_WITH",
+                    )
+                }
+                ""
+            } else {
+                "（未检查日程冲突：未授予日历读取权限）"
+            }
             val values = ContentValues().apply {
                 put(CalendarContract.Events.CALENDAR_ID, calendarId)
                 put(CalendarContract.Events.TITLE, title)
@@ -116,7 +135,7 @@ class CreateCalendarEventTool(
             }
             AgentToolResult(
                 ok = true,
-                summary = "已创建日历事件「$title」",
+                summary = "已创建日历事件「$title」$conflictNote",
                 externalReference = eventId.toString(),
             )
         } catch (_: Exception) {
@@ -142,6 +161,10 @@ class CreateCalendarEventTool(
 
     private fun hasWriteCalendarPermission(): Boolean =
         ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_CALENDAR) ==
+            PackageManager.PERMISSION_GRANTED
+
+    private fun hasReadCalendarPermission(): Boolean =
+        ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALENDAR) ==
             PackageManager.PERMISSION_GRANTED
 }
 

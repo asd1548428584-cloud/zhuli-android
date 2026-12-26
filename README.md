@@ -57,12 +57,12 @@ GitHub：<https://github.com/asd1548428584-cloud/zhuli-android>（Public，`main
 | 项 | 值 |
 |---|---|
 | 增量内容 | P2：Chat 写操作审批桥（requestDirectToolCall→PolicyEngine→ApprovalBinder→持久化审批→WaitingApproval；R0 直接执行、R2 生成 ChatPendingWriteUi 预览卡 chat_write_preview/approve/deny；批准只对当次参数生效）+ 工具调用可见卡片 + 多轮预算重查与重复调用上限（TOOL_CALL_LOOP_STOPPED）+ AgentViewModel 风险等级走 riskLevelOf；P3：CaptureKeyFactory 内容哈希幂等键（分享/短信/通知）、MemoryExtractionAccessPolicy 来源 enabled 检查（撤权后已入队任务不出网）；P4：MemoryInjectionPolicy 默认 5 条/1200 字符限额+敏感二次过滤；P5：WorkflowExecutor branchOnTrue/branchOnFalse 分支跳转与汇聚、WorkflowValidator 拒绝未知/向后/自指分支；P7：工具卡/审批卡有效期与过期禁用、ZhuliDesign.Success 成功色、SettingsMessage 分色、Today bootBlocked 错误态 |
-| JVM 单元测试 | **824 / 824 通过**（P1-B 后 791 + 本批新增 33） |
+| JVM 单元测试 | **829 / 829 通过**（P1-B 后 791 + 本批新增 33） |
 | core:data instrumented（zhuli_api36 模拟器 API36/16KB） | 55 / 55 通过 |
 | app UI instrumented（zhuli_api36 模拟器） | 1 / 1 通过 |
 | Android lint | **0 error**（17 warning + 1 hint，既有项，改动文件无新增告警） |
 | 16 KB 静态门禁 | PASS |
-| Debug APK | **46,098,114 字节**，SHA-256 `31AF33FB87EC160598BDA0A53CC1745470399A33B96573DE9639A4D4E407C89D`（含本批改动；P1-B APK 为 46,016,194 字节） |
+| Debug APK | **46,305,025 字节**，SHA-256 `6EC6EA817444E3DD7D16EC041938174716C3350AB9A476968D46A68CC11D3BFA`（含本批改动；P1-B APK 为 46,016,194 字节） |
 | 证据 | `docs/evidence/P2-P5-首批增量-验证记录.md` |
 
 | 项 | 值 |
@@ -101,7 +101,7 @@ GitHub：<https://github.com/asd1548428584-cloud/zhuli-android>（Public，`main
 | BUX UI/UX 与 Design System | PARTIAL | docs/design 4 文档 + ZhuliDesign 令牌 + StatTile；全站主题与逐屏重做待续（A25/A26 部分落地） |
 | B1 安全与来源可信度 | DONE | 出网旁路封堵、来源授权统一、模型不自授信、SSRF/DNS、国际号脱敏、简报 AES-GCM 加密 |
 | B2 Agent 执行可靠性 | DONE | 审批参数持久化(argsJson)、取消安全、step-ID 复合键、租约回收/UNKNOWN（DB 迁移需设备专项） |
-| B3 聊天与原生工具打通 | PARTIAL | Chat 复用单一工具注册表，自主执行只读 R0 工具，写走审批；**P2 首批已接聊天写操作预览卡**（requestDirectToolCall→审批桥、chat_write_preview/approve/deny、批准只对当次参数生效）；真实 Provider E2E 与 Orchestrator 统一/时间解析/冲突检测未做 |
+| B3 聊天与原生工具打通 | PARTIAL | Chat 复用单一工具注册表，自主执行只读 R0 工具，写走审批；**P2 首批已接聊天写操作预览卡**（requestDirectToolCall→审批桥、chat_write_preview/approve/deny、批准只对当次参数生效）；真实 Provider E2E 与 Orchestrator 统一/自然语言时间解析未做 |
 | B3.2 官方服务连接器 | PARTIAL | ConnectorRegistry 渠道骨架 + 官方接口优先；**OAuth 真实交换/刷新/撤销未做**（见下） |
 | B3.5 GUI 跨应用自动化 | TODO | 无障碍服务未做，V2.0 列为后期可选 |
 | B4 采集/后台队列/提醒闭环 | PARTIAL | FIRED 回写 + 开机重排 + **P1-A 后台可靠性（R-01~R-05：租约 fencing/续租、eligibility 真实门控、网络领取过滤、简报分段、提醒统一字符串 ID）已完成并验证**；**P3 首批：来源幂等键改内容哈希（CaptureKeyFactory，分享/短信/通知）、撤权后已入队任务不出网**；剩余：MEMORY_MAINTENANCE/BACKUP 未实现 |
@@ -113,8 +113,8 @@ GitHub：<https://github.com/asd1548428584-cloud/zhuli-android>（Public，`main
 
 > **P1-A（后台可靠性与状态真实性专项，R-01~R-05 + eligibility 真实接线 + handler 盘点）已提交 `3b8f5c6` 并推送，CI Run `51916467495` success**：772 JVM / core:data 49 + app 1 instrumented（NX733J）/ lint 0 error / APK 46,765,089 字节（见 `docs/evidence/P1-A-验证记录.md`）。
 > **P1-B（隐私与数据生命周期专项，R-06/R-09/来源删除级联/审批取消竞态）已随统一提交交付**：791 JVM / core:data 55 + app UI 1 instrumented（NX733J）/ lint 0 error / 16KB gate PASS / APK 46,016,194 字节（见 `docs/evidence/P1-B-验证记录.md`）。
-> **P2–P5/P7 首批增量已随最终统一提交交付**：824 JVM / core:data 55 + app UI 1 instrumented（`zhuli_api36` 模拟器 API36/16KB）/ lint 0 error / 16KB gate PASS / APK 46,098,114 字节（见 `docs/evidence/P2-P5-首批增量-验证记录.md`）。
-> **仍未覆盖（不得写成完成）**：真实 WorkManager 周期触发、系统杀进程恢复、预算耗尽、撤权真机手工矩阵；P1-B 的 WebSearchService 手动逐跳无 MockWebServer 覆盖、WebSearchSettingsCard 自测未接审计、取消后工具调用=0 无确定性测试、删除级联 repository 内异常仍返回部分计数、UNKNOWN 语义等未改项（见 P1-B 证据 §6）；本批未完成项：P2 真实 Provider E2E/Orchestrator 统一/时间解析/冲突检测/update_calendar_event、P3 canonicalKey 业务域与信息箱筛选详情忽略删除重处理、P4 embedding version/检索质量评估/批量删除、P5 经验候选生产管理复用、P6/P8/P9 全部（见本批证据 §6）；MEMORY_MAINTENANCE/BACKUP 未实现（若入队保持 PAUSED/HANDLER_NOT_REGISTERED）；分享 sourceKey 幂等（E-8）已由 P3 CaptureKeyFactory 内容哈希修复（JVM+单测），撤权后停止采集真机未验。
+> **P2–P5/P7 首批增量已随最终统一提交交付**：829 JVM / core:data 55 + app UI 1 instrumented（`zhuli_api36` 模拟器 API36/16KB）/ lint 0 error / 16KB gate PASS / APK 46,305,025 字节（见 `docs/evidence/P2-P5-首批增量-验证记录.md`）。
+> **仍未覆盖（不得写成完成）**：真实 WorkManager 周期触发、系统杀进程恢复、预算耗尽、撤权真机手工矩阵；P1-B 的 WebSearchService 手动逐跳无 MockWebServer 覆盖、WebSearchSettingsCard 自测未接审计、取消后工具调用=0 无确定性测试、删除级联 repository 内异常仍返回部分计数、UNKNOWN 语义等未改项（见 P1-B 证据 §6）；本批未完成项：P2 真实 Provider E2E/Orchestrator 统一/自然语言时间解析/update_calendar_event、P3 canonicalKey 业务域与信息箱筛选详情忽略删除重处理、P4 embedding version/检索质量评估/批量删除、P5 经验候选生产管理复用、P6/P8/P9 全部（见本批证据 §6）；MEMORY_MAINTENANCE/BACKUP 未实现（若入队保持 PAUSED/HANDLER_NOT_REGISTERED）；分享 sourceKey 幂等（E-8）已由 P3 CaptureKeyFactory 内容哈希修复（JVM+单测），撤权后停止采集真机未验。
 
 ## 骨架边界（明确"有骨架 ≠ 可用"）
 
@@ -160,13 +160,13 @@ GitHub：<https://github.com/asd1548428584-cloud/zhuli-android>（Public，`main
 
 | 门禁 | 结果 |
 |---|---|
-| 全模块 JVM 单元测试 | **824 / 824 通过**（failures 0, errors 0, skipped 0；原 791 + 本批新增 33） |
+| 全模块 JVM 单元测试 | **829 / 829 通过**（failures 0, errors 0, skipped 0；原 791 + 本批新增 38） |
 | Android lint（`:app:lintDebug`） | **0 error**（17 warning + 1 hint，均为既有项，改动文件无新增告警） |
 | core:data connectedDebugAndroidTest | **55 / 55 通过**（`zhuli_api36` 模拟器 / API36 / 16KB page） |
 | app UI instrumented | **1 / 1 通过**（`zhuli_api36` 模拟器） |
 | 16 KB 静态门禁 | PASS |
 | 统一构建 | `BUILD SUCCESSFUL`；Debug APK、androidTest APK 均成功 |
-| Debug APK | `1.2.0` (versionCode 5)，**46,098,114 字节**，SHA-256 `31AF33FB…7C89D`（含本批改动；P1-B APK 为 46,016,194 字节） |
+| Debug APK | `1.2.0` (versionCode 5)，**46,305,025 字节**，SHA-256 `6EC6EA81…D3BFA`（含本批改动；P1-B APK 为 46,016,194 字节） |
 
 **原基线 `d9b5440` 已验证项（历史，仍有效）**
 
@@ -218,7 +218,7 @@ $env:ANDROID_SERIAL = "emulator-5554"
 - **Embedding 向量索引**：当前 Provider（`xing4.1-preview`）不支持 Embedding，检索走关键词降级兜底；语义检索需支持 Embedding 的 Provider（外部凭据）。
 - **后台可靠性（P1-A，已提交 `3b8f5c6` + CI `51916467495` success，代码完成+自动化验证通过）**：R-01~R-05 已落地（772 JVM / NX733J instrumented / lint 0 error，见 `docs/evidence/P1-A-验证记录.md`）；**仍未做**：真实 WorkManager 周期触发、系统杀进程恢复、预算耗尽、撤权真机手工矩阵；MEMORY_MAINTENANCE/BACKUP 未实现（若入队保持 PAUSED/HANDLER_NOT_REGISTERED）；分享 sourceKey 幂等（E-8）已由 P3 CaptureKeyFactory 内容哈希修复（JVM+单测），撤权后停止采集真机未验。
 - **P1-B（隐私与数据生命周期专项，已随统一提交交付，代码完成 + 自动化验证通过）**：R-06 Chat 记忆策略 fail-closed、R-09 PublicDns 连接层公网绑定+逐跳校验、来源删除级联（墓碑→embedding 同步删、候选 REJECTED/SOURCE_GONE）、审批取消 Mutex 串行化（791 JVM / core:data 55 + app UI 1 instrumented NX733J / lint 0 error / 16KB gate PASS / APK 46,016,194 字节，见 `docs/evidence/P1-B-验证记录.md`）；**仍未做**：撤权/删除级联真机手工矩阵、WebSearchService 手动逐跳无 MockWebServer 覆盖（引擎 URL 硬编码）、WebSearchSettingsCard 自测未接审计回调、取消后工具调用=0 无确定性测试（有 Mutex+代码路径+repository 并发测试佐证）、删除级联 repository 内异常仍返回部分计数、UNKNOWN 语义/consume 返回值/只读 FAILED 重领/resolveUnknown UI 未改。
-- **P2–P5/P7 首批增量（随最终统一提交交付，代码完成 + 自动化验证通过）**：P2 Chat 写操作审批桥（requestDirectToolCall→PolicyEngine→ApprovalBinder→持久化审批；R2 生成 chat_write_preview/approve/deny 预览卡，批准只对当次参数生效）+ 工具调用可见卡片 + 多轮预算重查与重复调用上限（TOOL_CALL_LOOP_STOPPED）+ riskLevelOf 单一风险源；P3 CaptureKeyFactory 内容哈希幂等键（分享/短信/通知）+ MemoryExtractionAccessPolicy 来源 enabled 检查；P4 MemoryInjectionPolicy 默认 5 条/1200 字符限额+敏感二次过滤；P5 WorkflowExecutor branchOnTrue/branchOnFalse 分支跳转汇聚 + WorkflowValidator 拒绝未知/向后/自指分支；P7 工具卡/审批卡有效期与过期禁用、ZhuliDesign.Success、SettingsMessage 分色、Today bootBlocked（824 JVM / core:data 55 + app UI 1 on `zhuli_api36` / lint 0 error / 16KB PASS / APK 46,098,114 字节，见 `docs/evidence/P2-P5-首批增量-验证记录.md`）；**仍未做**：P2 真实 Provider E2E 与手动审批流、Orchestrator 统一/时间解析/冲突检测/update_calendar_event；P3 canonicalKey 业务域、信息箱筛选/详情/忽略/删除/重处理、非空数据真机同步；P4 embedding version/检索质量评估/批量删除；P5 经验候选生产/管理/复用；P6 PROACTIVE_SCAN/DND/通知反馈、P8 OAuth/Health/真实轨迹、P9 Release 签名/R8/三 AVD 全矩阵/目标真机全部未完成。
+- **P2–P5/P7 首批增量（随最终统一提交交付，代码完成 + 自动化验证通过）**：P2 Chat 写操作审批桥（requestDirectToolCall→PolicyEngine→ApprovalBinder→持久化审批；R2 生成 chat_write_preview/approve/deny 预览卡，批准只对当次参数生效）+ 工具调用可见卡片 + 多轮预算重查与重复调用上限（TOOL_CALL_LOOP_STOPPED）+ riskLevelOf 单一风险源；P3 CaptureKeyFactory 内容哈希幂等键（分享/短信/通知）+ MemoryExtractionAccessPolicy 来源 enabled 检查；P4 MemoryInjectionPolicy 默认 5 条/1200 字符限额+敏感二次过滤；P5 WorkflowExecutor branchOnTrue/branchOnFalse 分支跳转汇聚 + WorkflowValidator 拒绝未知/向后/自指分支；P7 工具卡/审批卡有效期与过期禁用、ZhuliDesign.Success、SettingsMessage 分色、Today bootBlocked（829 JVM / core:data 55 + app UI 1 on `zhuli_api36` / lint 0 error / 16KB PASS / APK 46,305,025 字节，见 `docs/evidence/P2-P5-首批增量-验证记录.md`）；**仍未做**：P2 真实 Provider E2E 与手动审批流、Orchestrator 统一/自然语言时间解析/update_calendar_event；P3 canonicalKey 业务域、信息箱筛选/详情/忽略/删除/重处理、非空数据真机同步；P4 embedding version/检索质量评估/批量删除；P5 经验候选生产/管理/复用；P6 PROACTIVE_SCAN/DND/通知反馈、P8 OAuth/Health/真实轨迹、P9 Release 签名/R8/三 AVD 全矩阵/目标真机全部未完成。
 - **备份恢复端到端**：加密容器/导出/预览/恢复代码存在；错误口令、损坏文件、恢复中断、恢复后重建任务与提醒未实测。
 - **非空来源同步**：日历/联系人/通话等读取器已接入 SourceSyncService，但未在设备插入真实数据做非空同步验收；特殊权限逐项开启后采集未验。
 - **DuckDuckGo/Lite、Yahoo、Brave、Mojeek、SearXNG** 在开发网络不可用（超时/403）；解析器有 fixture 测试但未真实可用验证。
