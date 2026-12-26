@@ -1,0 +1,108 @@
+package com.zhuli.assistant.ui.screens
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import com.zhuli.assistant.core.model.inbox.InboxChannel
+import com.zhuli.assistant.ui.AppUiState
+import com.zhuli.assistant.ui.AppViewModel
+import com.zhuli.assistant.ui.components.EmptyState
+import com.zhuli.assistant.ui.components.InfoCard
+import com.zhuli.assistant.ui.components.SectionHeader
+import com.zhuli.assistant.ui.components.StatTile
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@Composable
+fun TodayScreen(state: AppUiState, modifier: Modifier = Modifier) {
+    LazyColumn(
+        modifier = modifier.fillMaxSize().testTag("today_screen"),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item { SectionHeader(title = "今日概览") }
+        item { TodayUsageCard(state) }
+        item { TodayInboxCard(state) }
+        item { TodayQueueCard(state) }
+    }
+}
+
+@Composable
+private fun TodayUsageCard(state: AppUiState) {
+    InfoCard(title = "今日用量与预算", modifier = Modifier.testTag("today_usage")) {
+        val usage = state.usage
+        Text(
+            "今日请求次数：${usage.todayRequests} 次",
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "今日花费：${AppViewModel.microsToYuanDisplay(usage.todayCostMicros)}",
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        if (usage.dailyLimitMicros > 0) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "今日预算上限：${AppViewModel.microsToYuanDisplay(usage.dailyLimitMicros)}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun TodayInboxCard(state: AppUiState) {
+    InfoCard(title = "信息箱", modifier = Modifier.testTag("today_inbox")) {
+        val timeline = state.sourceTimeline
+        if (timeline.isEmpty()) {
+            EmptyState(message = "暂无采集来源")
+        } else {
+            val formatter = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
+            timeline.take(5).forEach { item ->
+                val time = formatter.format(Date(item.occurredAt))
+                Text(
+                    "${todayChannelLabel(item.channel)} · ${item.canonicalKey} · $time",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TodayQueueCard(state: AppUiState) {
+    InfoCard(title = "后台队列", modifier = Modifier.testTag("today_queue")) {
+        val stats = state.workbench
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            StatTile(label = "待处理", value = "${stats.jobPending}")
+            StatTile(label = "运行中", value = "${stats.jobRunning}")
+            StatTile(label = "重试等待", value = "${stats.jobRetryWait}")
+            StatTile(label = "累计成功", value = "${stats.jobSucceeded}")
+        }
+    }
+}
+
+private fun todayChannelLabel(channel: InboxChannel): String = when (channel) {
+    InboxChannel.SMS -> "短信"
+    InboxChannel.EMAIL -> "邮件"
+    InboxChannel.SHARE -> "分享"
+    InboxChannel.NOTIFICATION -> "通知"
+    InboxChannel.API -> "接口"
+    InboxChannel.SYSTEM -> "系统"
+}

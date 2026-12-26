@@ -23,11 +23,13 @@ import androidx.compose.ui.platform.testTag
 import com.zhuli.assistant.ui.screens.ChatScreen
 import com.zhuli.assistant.ui.screens.MemoryScreen
 import com.zhuli.assistant.ui.screens.SettingsScreen
+import com.zhuli.assistant.ui.screens.TodayScreen
 import com.zhuli.assistant.ui.screens.WorkbenchScreen
 import com.zhuli.assistant.ui.AgentUiState
 import com.zhuli.assistant.source.InstalledAppInfo
 
 enum class MainTab(val label: String, val glyph: String) {
+    TODAY("今日", "今"),
     CHAT("聊天", "聊"),
     WORKBENCH("工作台", "台"),
     MEMORY("记忆", "忆"),
@@ -114,6 +116,7 @@ fun ZhuliApp(
     ) { innerPadding ->
         Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
             when (selectedTab) {
+                MainTab.TODAY -> TodayScreen(state = state)
                 MainTab.CHAT -> ChatScreen(
                     appState = state,
                     chatState = chatState,
