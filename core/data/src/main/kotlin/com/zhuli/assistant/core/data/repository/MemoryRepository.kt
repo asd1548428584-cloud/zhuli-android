@@ -117,6 +117,7 @@ class MemoryRepository(
      * A20：来源失效级联。当 [goneSourceIds] 中的来源已失效时，对活跃事实判定：
      * 若某事实的证据来源非空且全部落在 [goneSourceIds] 内，且其依据非用户本人
      * （USER_EXPLICIT/USER_CONFIRMED/USER_CORRECTION），则打墓碑（软删除，保留修订链）。
+     * 墓碑成功后同步删除该事实的 Embedding，避免软删事实留下可检索向量。
      *
      * @return 本次成功墓碑的事实数量；出现异常时返回已处理数量。
      */
@@ -134,12 +135,30 @@ class MemoryRepository(
             }
             val toTombstone = MemoryEvidenceCascadePolicy.selectFactsToTombstone(factEvidences, goneSourceIds)
             for (id in toTombstone) {
-                if (tombstone(id, "SOURCE_GONE")) tombstoned++
+                if (tombstone(id, "SOURCE_GONE")) {
+                    // 墓碑事实必须同步删除向量索引，否则仍可被检索命中。
+                    deleteEmbeddings(id)
+                    tombstoned++
+                }
             }
             tombstoned
         } catch (_: Exception) {
             tombstoned
         }
+    }
+
+    /**
+     * 来源失效级联：把 [sourceId] 派生且仍为 CANDIDATE 的候选标记为 REJECTED，
+     * rejectReason=SOURCE_GONE。条件更新保证幂等（已决定的候选不再被覆盖），
+     * 且只影响该来源的候选，其他来源候选不受影响。
+     *
+     * @return 本次被作废的候选数量。
+     */
+    suspend fun rejectCandidatesFromSource(sourceId: String): Int = try {
+        if (sourceId.isBlank()) return 0
+        candidateDao.rejectCandidatesFromSource(sourceId, clock(), clock())
+    } catch (_: Exception) {
+        0
     }
 
     /** 物理删除事实及其证据/修订/向量索引（墓碑之后的真正清理，需用户二次确认）。 */

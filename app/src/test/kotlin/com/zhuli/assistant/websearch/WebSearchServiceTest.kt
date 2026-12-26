@@ -12,6 +12,7 @@ class WebSearchServiceTest {
         engines: List<SearchEngineId> = SearchEngineRegistry.DEFAULT_ENGINES,
     ) {
         val calls = mutableListOf<SearchEngineId>()
+        val auditEvents = mutableListOf<WebNetworkAuditEvent>()
 
         val service = WebSearchService(
             engines = engines,
@@ -20,6 +21,7 @@ class WebSearchServiceTest {
                 calls += engine
                 htmlByEngine[engine]
             },
+            audit = WebNetworkAudit { auditEvents += it },
         )
 
         suspend fun search(query: String, maxResults: Int = 8): SearchOutcome =
@@ -221,5 +223,35 @@ class WebSearchServiceTest {
         assertThat(second.hits).hasSize(1)
         // 第二次命中缓存，Bing 只被请求一次。
         assertThat(calls).containsExactly(SearchEngineId.BING)
+    }
+
+    // ---- R-09：出网审计 ----
+
+    @Test
+    fun engineRequestsAreAudited() = runTest {
+        val html = bingHtml("https://example.com/a" to "A")
+        val h = Harness(mapOf(SearchEngineId.BING to html), engines = listOf(SearchEngineId.BING))
+        h.search("kotlin coroutines")
+        assertThat(h.auditEvents).hasSize(1)
+        val event = h.auditEvents.single()
+        assertThat(event.purpose).isEqualTo(WebAuditPurposes.SEARCH_ENGINE)
+        assertThat(event.host).isEqualTo("www.bing.com")
+        assertThat(event.allowed).isTrue()
+        assertThat(event.reason).isNull()
+    }
+
+    @Test
+    fun failedEngineFetchIsAuditedAsBlocked() = runTest {
+        val events = mutableListOf<WebNetworkAuditEvent>()
+        val service = WebSearchService(
+            engines = listOf(SearchEngineId.BING),
+            fetcher = WebSearchService.EngineFetcher { _, _, _ -> throw IllegalStateException("boom") },
+            audit = WebNetworkAudit { events += it },
+        )
+        val outcome = service.search("kotlin")
+        assertThat(outcome.errorCode).isEqualTo(SearchCodes.ALL_ENGINES_FAILED)
+        // 请求先记放行，取数失败后补一条阻断事件。
+        assertThat(events.map { it.allowed }).containsExactly(true, false).inOrder()
+        assertThat(events.last().reason).isEqualTo("engine-fetch-failed")
     }
 }

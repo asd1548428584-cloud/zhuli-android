@@ -5,6 +5,7 @@ import java.net.InetAddress
 import java.net.URI
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.jsoup.Jsoup
@@ -16,6 +17,9 @@ import okio.Buffer
  * 安全策略：
  * - 只允许 http/https；拒绝本地/私网目标（localhost、127.*、10.*、172.16-31.*、
  *   192.168.*、169.254.*、*.local、IPv6 回环/ULA/链路本地等）。
+ * - R-09：实际连接使用已验证的公网地址——连接层 DNS 收口到注入的 [dns]（默认 [PublicDns]），
+ *   OkHttp 只会拿到校验过的同一批地址；每跳（含初始 URL 与每个重定向 Location）先经同一
+ *   安全 DNS 预检，私网/解析失败一律 fail-closed（PRIVATE_ADDRESS_BLOCKED），杜绝 rebinding。
  * - 响应体 ≤ 2MB；连接/读取超时 10s；手动跟跳转（最多 3 次），每次复验目标地址。
  * - Content-Type 只放行 text/html、application/xhtml+xml、text/plain。
  * - 解析纯函数 [HtmlPageExtractor.extract]，网络层只负责拉字节与策略判定。
@@ -23,12 +27,25 @@ import okio.Buffer
 class WebPageReader(
     httpClient: OkHttpClient = HttpDefaults.pageClient(),
     clock: () -> Long = System::currentTimeMillis,
-    /** 主机拦截策略；默认严格拒绝本地/私网。测试可注入宽松实现以配合本地 MockWebServer。 */
-    isBlockedHost: (String) -> Boolean = UrlNormalization::isPrivateOrLoopback,
+    /**
+     * R-09：实际连接所使用的 DNS。默认 [PublicDns]——校验后只把公网地址交给 OkHttp 连接层；
+     * 测试可显式注入专用实现（如指向 MockWebServer 的宽松 DNS），生产默认不得放宽。
+     */
+    dns: Dns = PublicDns(),
+    /**
+     * R-09：地址判定策略（默认严格公网判定 [PublicNetwork.isPublicAddress]）。
+     * 仅测试可显式注入宽松实现配合本地 MockWebServer；生产默认必须保持严格。
+     */
+    addressPolicy: (InetAddress) -> Boolean = PublicNetwork::isPublicAddress,
+    /** 出网审计回调（可空；由 ChatViewModel 等上层接线，只记主机与判定，不记查询原文）。 */
+    audit: WebNetworkAudit? = null,
 ) {
-    private val client = httpClient
+    // 关键：连接层用的就是注入的这同一个安全 DNS 实例——校验过的地址即实际拨号的地址。
+    private val client = httpClient.newBuilder().dns(dns).build()
+    private val dns = dns
     private val clock = clock
-    private val isBlockedHost = isBlockedHost
+    private val addressPolicy = addressPolicy
+    private val audit = audit
 
     suspend fun read(rawUrl: String): PageReadResult = withContext(Dispatchers.IO) {
         val requested = rawUrl.trim()
@@ -40,12 +57,21 @@ class WebPageReader(
         while (true) {
             val uri = runCatching { URI(current) }.getOrNull()
                 ?: return@withContext PageReadResult.Failed(PageReadCodes.INVALID_URL)
-            if (isBlockedHost(uri.host) || resolvesToBlockedAddress(uri.host)) {
-                return@withContext PageReadResult.Failed(PageReadCodes.PRIVATE_ADDRESS_BLOCKED)
-            }
             // B1：URL 自身含硬红线秘密（API Key/Token 等）时不发出请求。
             if (SecretScanner.containsSecret(current)) {
+                audit?.onEvent(
+                    WebNetworkAuditEvent(
+                        WebAuditPurposes.PAGE_READ,
+                        uri.host.orEmpty(),
+                        allowed = false,
+                        reason = PageReadCodes.SECRET_IN_URL,
+                    ),
+                )
                 return@withContext PageReadResult.Failed(PageReadCodes.SECRET_IN_URL)
+            }
+            // R-09：每跳都先经同一安全 DNS 预检（触发审计）；未通过即 fail-closed，不发请求。
+            if (!PublicNetwork.verifyPublicHost(dns, uri.host, WebAuditPurposes.PAGE_READ, audit, addressPolicy)) {
+                return@withContext PageReadResult.Failed(PageReadCodes.PRIVATE_ADDRESS_BLOCKED)
             }
             val request = Request.Builder()
                 .url(current)
@@ -145,22 +171,6 @@ class WebPageReader(
         }
         // `while (true)` 的所有出口都在循环内 return@withContext；这里只是编译期类型兜底。
         PageReadResult.Failed(PageReadCodes.FETCH_FAILED)
-    }
-
-    /**
-     * B1：DNS 解析后校验实际目标 IP，堵住“域名解析到私网 / DNS rebinding”绕过。
-     * 解析失败按不可出网处理（fail-closed）。复用 [isBlockedHost]，测试可注入宽松实现。
-     */
-    private fun resolvesToBlockedAddress(host: String?): Boolean {
-        if (host.isNullOrBlank()) return true
-        return try {
-            InetAddress.getAllByName(host).any { addr ->
-                val ip = addr.hostAddress
-                ip == null || isBlockedHost(ip)
-            }
-        } catch (_: Exception) {
-            true
-        }
     }
 }
 

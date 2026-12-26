@@ -7,7 +7,7 @@
 ## 0. 结论摘要
 
 - R-01~R-05 五项代码全部落地并通过全模块 JVM 测试与真机 instrumented，已提交 `3b8f5c6`（CI Run `51916467495` success）。
-- **未做**：真实 WorkManager 周期触发、系统杀进程恢复、预算耗尽、撤权真机手工矩阵（见 §8 边界）；**P1-B 未开始**；MEMORY_MAINTENANCE/BACKUP 未实现（明确边界，不是已完成）。
+- **未做**：真实 WorkManager 周期触发、系统杀进程恢复、预算耗尽、撤权真机手工矩阵（见 §8 边界）；MEMORY_MAINTENANCE/BACKUP 未实现（明确边界，不是已完成）。P1-B（R-06/R-09/来源删除级联/审批取消竞态）已于本记录之后完成代码+自动化验证（见 `docs/evidence/P1-B-验证记录.md`，待提交）。
 - 本批不写"已完成发布"，只写"代码+自动化验证通过并已提交；真机手工矩阵未做"。
 
 ## 1. R-01 数据层租约 fencing 与续租
@@ -74,6 +74,6 @@
 ## 8. 边界与未覆盖（不得写成 DONE）
 
 - **未做真机手工矩阵**：真实 WorkManager 周期触发时机、系统杀进程后任务恢复、预算耗尽挂起、用户撤权后立即阻断出网——以上只有代码路径与 JVM/instrumented 覆盖，缺真机手工逐项验证。
-- **P1-B 未开始**：Chat 记忆策略 fail-closed（R-06）、WebPageReader DNS 实际连接目标校验（R-09）、来源删除级联（方案 P1-B 项）——不在本批。
+- **P1-B（后续批次）**：Chat 记忆策略 fail-closed（R-06）、WebPageReader DNS 实际连接目标校验（R-09）、来源删除级联（方案 P1-B 项）——不在 P1-A 本批，其后已完成（见 `docs/evidence/P1-B-验证记录.md`）。
 - **MEMORY_MAINTENANCE/BACKUP 未实现**：见 §6 盘点表。
 - **提交与 CI**：P1-A 代码已提交 `3b8f5c6b71cb21d504e55d91d5751139dadc3c96` 并推送，CI Run `51916467495` completed/success（head_sha=`3b8f5c6`）；门禁数字与提交内容一致。文档同步提交只做记录更新，不改变代码或验证结果。

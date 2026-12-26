@@ -106,6 +106,7 @@ private object NoopCandidateDao : MemoryCandidateDao {
         id: String, expectedStatus: String, status: String, updatedAt: Long,
         decidedAt: Long?, rejectReason: String?,
     ) = 0
+    override suspend fun rejectCandidatesFromSource(rawSourceId: String, now: Long, decidedAt: Long) = 0
 }
 
 private class CountingFactDao(private val facts: List<MemoryFactEntity>) : MemoryFactDao {

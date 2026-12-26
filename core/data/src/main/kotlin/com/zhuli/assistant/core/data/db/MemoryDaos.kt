@@ -41,6 +41,18 @@ interface MemoryCandidateDao {
         decidedAt: Long?,
         rejectReason: String?,
     ): Int
+
+    /**
+     * 来源失效级联：把 [rawSourceId] 派生且仍为 CANDIDATE 的候选标记为 REJECTED，
+     * rejectReason=SOURCE_GONE，并记录 updatedAt/decidedAt。
+     * 条件更新保证幂等：已 REJECTED/ACCEPTED 的候选不再被覆盖，其他来源候选不受影响。
+     */
+    @Query(
+        "UPDATE memory_candidate SET status = 'REJECTED', updatedAt = :now, " +
+            "decidedAt = :decidedAt, rejectReason = 'SOURCE_GONE' " +
+            "WHERE rawSourceId = :rawSourceId AND status = 'CANDIDATE'",
+    )
+    suspend fun rejectCandidatesFromSource(rawSourceId: String, now: Long, decidedAt: Long): Int
 }
 
 /** 长期事实 DAO（A4/A5）。 */

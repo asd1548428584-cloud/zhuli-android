@@ -45,22 +45,36 @@ class AgentTaskRepository(
         emptyList()
     }
 
-    /** 合法状态迁移；非法迁移返回 false 且不落库。 */
+    /**
+     * 合法状态迁移；非法迁移返回 false 且不落库。
+     * 乐观并发重试（task-10 修复“丢失的取消”）：读当前状态 → 状态机校验 → 条件 update；
+     * 条件更新匹配 0 行（状态在读取后被并发修改）时重读重试，最多 MAX_TRANSITION_ATTEMPTS 次；
+     * 仍非法则立即返回 false，重试耗尽返回 false。
+     */
     suspend fun transition(id: String, target: TaskStatus, now: Long = clock()): Boolean {
-        val current = taskDao.get(id) ?: return false
-        val result = TaskStateMachine.transition(current.toDomain(), target, now)
-        return if (result is TransitionResult.Accepted) {
-            taskDao.transition(
-                id = id,
-                expectedStatus = current.status,
-                status = target.name,
-                updatedAt = now,
-                errorCode = null,
-                finishedAt = if (TaskStateMachine.TERMINAL.contains(target)) now else null,
-            ) > 0
-        } else {
-            false
+        repeat(MAX_TRANSITION_ATTEMPTS) {
+            val current = taskDao.get(id) ?: return false
+            val result = TaskStateMachine.transition(current.toDomain(), target, now)
+            if (result is TransitionResult.Rejected) return false
+            if (
+                taskDao.transition(
+                    id = id,
+                    expectedStatus = current.status,
+                    status = target.name,
+                    updatedAt = now,
+                    errorCode = null,
+                    finishedAt = if (TaskStateMachine.TERMINAL.contains(target)) now else null,
+                ) > 0
+            ) {
+                return true
+            }
+            // 条件更新落空：状态被并发修改，重读后重试。
         }
+        return false
+    }
+
+    private companion object {
+        const val MAX_TRANSITION_ATTEMPTS = 3
     }
 
     suspend fun recordModelCall(id: String) {

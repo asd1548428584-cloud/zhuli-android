@@ -1,10 +1,13 @@
 package com.zhuli.assistant.websearch
 
+import java.net.InetAddress
+import java.net.URI
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.jsoup.Jsoup
@@ -20,6 +23,8 @@ import org.jsoup.Jsoup
  *   全失败 → ALL_ENGINES_FAILED；无结果且无失败 → NO_RESULTS。
  * - 去重：按 [UrlNormalization.canonicalKey]（去掉 fragment/默认端口），保留先到者。
  * - 隐私：查询原文不写日志、不进 outcome；不缓存原始查询到磁盘。
+ * - R-09：实际连接使用已验证的公网地址——搜索请求经注入的 [dns]（默认 [PublicDns]）解析，
+ *   OkHttp 只会拿到校验过的同一批地址；跳转关闭自动跟随，改为手动逐跳预检后再发请求。
  *
  * @param fetcher 可注入的取页器（单测用假实现，不走网络）；默认 OkHttp 实现。
  */
@@ -28,12 +33,28 @@ class WebSearchService(
     engines: List<SearchEngineId> = SearchEngineRegistry.DEFAULT_ENGINES,
     clock: () -> Long = System::currentTimeMillis,
     fetcher: EngineFetcher? = null,
+    /**
+     * R-09：搜索引擎请求实际连接使用的 DNS（默认 [PublicDns]，生产不得放宽）。
+     * 测试可显式注入专用实现。
+     */
+    dns: Dns = PublicDns(),
+    /**
+     * R-09：地址判定策略（默认严格公网判定 [PublicNetwork.isPublicAddress]）。
+     * 仅测试可显式注入宽松实现；生产默认必须保持严格。
+     */
+    addressPolicy: (InetAddress) -> Boolean = PublicNetwork::isPublicAddress,
+    /** 出网审计回调（可空；由 ChatViewModel 等上层接线，只记主机与判定，不记查询原文）。 */
+    audit: WebNetworkAudit? = null,
 ) {
     data class CacheEntry(val expiresAt: Long, val outcome: SearchOutcome)
 
-    private val client = httpClient
+    // 连接层用的就是这同一个安全 DNS 实例：校验过的地址即实际拨号的地址。
+    private val secureClient = httpClient.newBuilder().dns(dns).build()
     private val clock = clock
-    private val fetcher: EngineFetcher = fetcher ?: OkHttpEngineFetcher(client)
+    private val fetcher: EngineFetcher =
+        fetcher ?: OkHttpEngineFetcher(secureClient, addressPolicy, audit)
+    private val addressPolicy = addressPolicy
+    private val audit = audit
     private val enginesInUse: List<SearchEngineId> = engines.ifEmpty { SearchEngineRegistry.DEFAULT_ENGINES }
 
     /** 进程内短 TTL 缓存（30 条、5 分钟）；只存 outcome，不存查询原文。 */
@@ -154,12 +175,27 @@ class WebSearchService(
     private suspend fun fetchOne(engine: SearchEngineId, query: String, limit: Int): EngineFetch {
         val spec = SearchEngineRegistry.specOf(engine) ?: return EngineFetch.Failed(engine)
         val baseUrl = spec.buildUrl(query)
-        // fetchOne 本身是 suspend 上下文，直接 try/catch（runCatching 的 lambda 不是 suspend）。
-        val html = try {
+        val host = runCatching { URI(baseUrl).host }.getOrNull().orEmpty()
+        // 每个引擎请求触发一次审计（放行）；失败/空结果补一条阻断事件。
+        audit?.onEvent(WebNetworkAuditEvent(WebAuditPurposes.SEARCH_ENGINE, host, allowed = true, null))
+        var failureReason: String? = null
+        val html: String? = try {
             fetcher.fetch(engine, query, limit)
         } catch (t: Throwable) {
+            failureReason = "engine-fetch-failed"
+            null
+        }
+        if (html == null) {
+            audit?.onEvent(
+                WebNetworkAuditEvent(
+                    WebAuditPurposes.SEARCH_ENGINE,
+                    host,
+                    allowed = false,
+                    failureReason ?: "engine-fetch-empty",
+                ),
+            )
             return EngineFetch.Failed(engine)
-        } ?: return EngineFetch.Failed(engine)
+        }
         return runCatching {
             val doc = Jsoup.parse(html, baseUrl)
             if (SearchEngineRegistry.isBlockedPage(doc)) return@runCatching EngineFetch.Failed(engine)
@@ -177,27 +213,66 @@ class WebSearchService(
         suspend fun fetch(engine: SearchEngineId, query: String, maxResults: Int): String?
     }
 
-    private class OkHttpEngineFetcher(private val client: OkHttpClient) : EngineFetcher {
-        override suspend fun fetch(engine: SearchEngineId, query: String, maxResults: Int): String? {
-            val spec = SearchEngineRegistry.specOf(engine) ?: return null
-            val request = Request.Builder()
-                .url(spec.buildUrl(query))
-                .header("User-Agent", HttpDefaults.USER_AGENT)
-                .header("Accept-Language", HttpDefaults.ACCEPT_LANGUAGE)
-                .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-                .get()
-                .build()
+    private class OkHttpEngineFetcher(
+        private val client: OkHttpClient,
+        private val addressPolicy: (InetAddress) -> Boolean,
+        private val audit: WebNetworkAudit?,
+    ) : EngineFetcher {
+        override suspend fun fetch(engine: SearchEngineId, query: String, maxResults: Int): String? =
             // 必须离开主线程：Android 会拒绝主线程的阻塞网络请求（NetworkOnMainThreadException）。
             // 放在服务内部而不是只依赖调用方，保证聊天页/设置页/未来后台调用都安全。
-            return withContext(Dispatchers.IO) {
-                runCatching {
-                    client.newCall(request).execute().use { response ->
-                        if (!response.isSuccessful) return@use null
-                        response.body?.string()
+            withContext(Dispatchers.IO) {
+                val spec = SearchEngineRegistry.specOf(engine) ?: return@withContext null
+                // R-09：关闭 OkHttp 自动跟随跳转，改为手动逐跳——每跳先经连接层同一个安全 DNS
+                // 预检（私网/解析失败 fail-closed），再发请求；最多 MAX_REDIRECTS 次。
+                var current = spec.buildUrl(query)
+                var redirects = 0
+                loop@ while (true) {
+                    val host = runCatching { URI(current).host }.getOrNull().orEmpty()
+                    if (!PublicNetwork.verifyPublicHost(
+                            client.dns,
+                            host,
+                            WebAuditPurposes.SEARCH_ENGINE,
+                            audit,
+                            addressPolicy,
+                        )
+                    ) {
+                        return@withContext null
                     }
-                }.getOrNull()
+                    val request = Request.Builder()
+                        .url(current)
+                        .header("User-Agent", HttpDefaults.USER_AGENT)
+                        .header("Accept-Language", HttpDefaults.ACCEPT_LANGUAGE)
+                        .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+                        .get()
+                        .build()
+                    val response = runCatching { client.newCall(request).execute() }.getOrNull()
+                        ?: return@withContext null
+                    if (response.code in 300..399) {
+                        redirects += 1
+                        val location = response.header("Location")
+                        response.close()
+                        if (redirects > HttpDefaults.MAX_REDIRECTS || location.isNullOrBlank()) {
+                            return@withContext null
+                        }
+                        val resolved = runCatching { URI(current).resolve(location) }.getOrNull()?.toString()
+                            ?: return@withContext null
+                        if (!UrlNormalization.isReadablePageUrl(resolved)) return@withContext null
+                        current = resolved
+                        continue@loop
+                    }
+                    val text = if (!response.isSuccessful) {
+                        response.close()
+                        null
+                    } else {
+                        response.use { it.body?.string() }
+                    }
+                    if (text != null) return@withContext text
+                    return@withContext null
+                }
+                @Suppress("UNREACHABLE_CODE")
+                return@withContext null
             }
-        }
     }
 
     companion object {

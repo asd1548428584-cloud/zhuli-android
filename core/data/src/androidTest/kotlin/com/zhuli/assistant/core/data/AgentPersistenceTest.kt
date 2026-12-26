@@ -17,6 +17,8 @@ import com.zhuli.assistant.core.data.db.ZhuliDatabase
 import com.zhuli.assistant.core.data.repository.AgentTaskRepository
 import com.zhuli.assistant.core.data.repository.ApprovalRepository
 import com.zhuli.assistant.core.data.repository.ToolExecutionRepository
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Before
@@ -189,5 +191,81 @@ class AgentPersistenceTest {
         executions.claim("exec-2", "worker-a")
         executions.markUnknown("exec-2", "TIMEOUT")
         assertThat(executions.get("exec-2")?.status).isEqualTo(ExecutionStatus.UNKNOWN)
+    }
+
+    @Test
+    fun concurrentDecideOnlyOneWins() = runBlocking {
+        val approval = Approval(
+            approvalId = "apv-3",
+            taskId = "task-1",
+            stepId = "step-1",
+            toolCallId = "call-3",
+            toolId = "notify",
+            toolVersion = "1.0.0",
+            canonicalArgsSha256 = "ghi",
+            riskLevel = com.zhuli.assistant.core.model.policy.RiskLevel.R2,
+            policyVersion = "policy-1",
+            createdAt = 1_000L,
+            expiresAt = 10_000L,
+        )
+        approvals.insert(approval, "{}")
+        val results = listOf(
+            async { approvals.decide("apv-3", ApprovalStatus.APPROVED, "user-a") },
+            async { approvals.decide("apv-3", ApprovalStatus.DENIED, "user-b") },
+        ).awaitAll()
+        // 原子条件更新：无论并发顺序如何，恰好一个决策生效。
+        assertThat(results.count { it }).isEqualTo(1)
+        assertThat(results.count { !it }).isEqualTo(1)
+    }
+
+    @Test
+    fun cancelledTaskApprovalsCannotBeDecided() = runBlocking {
+        val approval = Approval(
+            approvalId = "apv-4",
+            taskId = "task-1",
+            stepId = "step-1",
+            toolCallId = "call-4",
+            toolId = "notify",
+            toolVersion = "1.0.0",
+            canonicalArgsSha256 = "jkl",
+            riskLevel = com.zhuli.assistant.core.model.policy.RiskLevel.R2,
+            policyVersion = "policy-1",
+            createdAt = 1_000L,
+            expiresAt = 10_000L,
+        )
+        approvals.insert(approval, "{}")
+        assertThat(approvals.cancelPendingForTask("task-1")).isTrue()
+        assertThat(approvals.get("apv-4")?.status).isEqualTo(ApprovalStatus.CANCELLED)
+        // 取消后旧审批不可再决策/执行。
+        assertThat(approvals.decide("apv-4", ApprovalStatus.APPROVED, "user")).isFalse()
+        assertThat(approvals.listPending()).isEmpty()
+    }
+
+    @Test
+    fun concurrentSameTargetTransitionHasSingleWinner() = runBlocking {
+        tasks.createTask(
+            AgentTask(id = "task-c", goal = "g", status = TaskStatus.READY, createdAt = 1_000L, updatedAt = 1_000L),
+        )
+        val outcomes = (1..6).map { i ->
+            async { tasks.transition("task-c", TaskStatus.RUNNING) }
+        }.awaitAll()
+        // READY→RUNNING 只可能成功一次；其余在重读后见到 RUNNING（NO_OP）被拒。
+        assertThat(outcomes.count { it }).isEqualTo(1)
+        assertThat(tasks.getTask("task-c")?.status).isEqualTo(TaskStatus.RUNNING)
+    }
+
+    @Test
+    fun concurrentMixedTargetTransitionsStayConsistent() = runBlocking {
+        tasks.createTask(
+            AgentTask(id = "task-d", goal = "g", status = TaskStatus.READY, createdAt = 1_000L, updatedAt = 1_000L),
+        )
+        val outcomes = (1..6).map { i ->
+            async {
+                if (i % 2 == 0) tasks.transition("task-d", TaskStatus.RUNNING) else tasks.transition("task-d", TaskStatus.CANCELLED)
+            }
+        }.awaitAll()
+        // 重试下可能链式成功（READY→RUNNING→CANCELLED），但终态必须自洽且至少一个成功、不悬挂。
+        assertThat(outcomes.count { it }).isAtLeast(1)
+        assertThat(tasks.getTask("task-d")?.status).isIn(setOf(TaskStatus.RUNNING, TaskStatus.CANCELLED))
     }
 }

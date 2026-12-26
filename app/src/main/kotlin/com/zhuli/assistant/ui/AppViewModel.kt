@@ -340,7 +340,26 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
     fun deleteSourceRecord(sourceId: String) {
         val handle = readyHandle() ?: return
         viewModelScope.launch {
-            withContext(Dispatchers.IO) { handle.sources.softDelete(sourceId) }
+            // softDelete 失败时不得误报成功，也不得做记忆级联。
+            val deleted = withContext(Dispatchers.IO) { handle.sources.softDelete(sourceId) }
+            if (!deleted) return@launch
+            // 来源删除成功后立即级联记忆（不等 30 天保留清理）：
+            // 1) 该来源派生且证据全部失效的外部事实打墓碑，并同步删除其 Embedding；
+            //    用户本人依据的事实按规则保留。
+            // 2) 该来源派生的待审候选标为 REJECTED（rejectReason=SOURCE_GONE）。
+            withContext(Dispatchers.IO) {
+                val memoryRepo = MemoryRepository(
+                    candidateDao = handle.database.memoryCandidateDao(),
+                    factDao = handle.database.memoryFactDao(),
+                    evidenceDao = handle.database.memoryEvidenceDao(),
+                    relationDao = handle.database.memoryRelationDao(),
+                    entityDao = handle.database.memoryEntityDao(),
+                    revisionDao = handle.database.memoryRevisionDao(),
+                    embeddingDao = handle.database.memoryEmbeddingDao(),
+                )
+                memoryRepo.tombstoneFactsWithGoneEvidence(setOf(sourceId))
+                memoryRepo.rejectCandidatesFromSource(sourceId)
+            }
             refreshSnapshot(handle)
             container.notifyDataChanged()
         }

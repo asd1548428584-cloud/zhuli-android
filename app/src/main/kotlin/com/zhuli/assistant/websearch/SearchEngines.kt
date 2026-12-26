@@ -27,21 +27,27 @@ object HttpDefaults {
     const val MAX_TEXT_CHARS = 12_000
     const val SNIPPET_MAX_CHARS = 240
 
+    /**
+     * 搜索客户端：R-09 使用 [PublicDns]（只把已验证公网地址交给连接层）；
+     * 关闭 OkHttp 自动跟随跳转——由 [WebSearchService] 手动逐跳校验后再发请求。
+     */
     fun searchClient(): OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(SEARCH_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)
         .readTimeout(SEARCH_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)
         .writeTimeout(SEARCH_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)
-        .followRedirects(true)
-        .followSslRedirects(true)
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .dns(PublicDns())
         .build()
 
-    /** 页面阅读：手动跟跳（最多 [MAX_REDIRECTS] 次，每次复验目标），超时 10s。 */
+    /** 页面阅读：手动跟跳（最多 [MAX_REDIRECTS] 次，每次复验目标），超时 10s；DNS 收口到 [PublicDns]。 */
     fun pageClient(): OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(PAGE_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)
         .readTimeout(PAGE_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)
         .writeTimeout(PAGE_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)
         .followRedirects(false)
         .followSslRedirects(false)
+        .dns(PublicDns())
         .build()
 }
 

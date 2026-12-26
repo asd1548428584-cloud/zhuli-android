@@ -49,12 +49,14 @@ import com.zhuli.assistant.di.AppContainer
 import com.zhuli.assistant.core.data.repository.MemoryRepository
 import com.zhuli.assistant.memory.MemoryRetrievalService
 import com.zhuli.assistant.memory.MemoryApiAccessPolicy
+import com.zhuli.assistant.memory.MemoryInjectionPolicy
 import com.zhuli.assistant.websearch.PageReadCodes
 import com.zhuli.assistant.websearch.PageReadResult
 import com.zhuli.assistant.websearch.SearchCodes
 import com.zhuli.assistant.websearch.UrlExtractor
 import com.zhuli.assistant.websearch.WebPage
 import com.zhuli.assistant.websearch.WebPageReader
+import com.zhuli.assistant.websearch.WebNetworkAudit
 import com.zhuli.assistant.websearch.WebSearchService
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -127,8 +129,8 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     private var toolRegistry: AgentToolRegistry? = null
     private val maxToolRounds = 4
     private val minChatMemoryChars = 6
-    private val webSearchService = WebSearchService()
-    private val webPageReader = WebPageReader()
+    private var webSearchService = WebSearchService()
+    private var webPageReader = WebPageReader()
 
     init {
         viewModelScope.launch {
@@ -142,6 +144,15 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 is AppContainer.BootOutcome.Ready -> {
                     val ready = outcome.handle
                     handle = ready
+                    // P1-B / R-09：逐请求/逐跳审计（只记主机、用途与放行/阻断，不含查询原文或正文）。
+                    val webAudit = WebNetworkAudit { event ->
+                        viewModelScope.launch {
+                            recordWebAudit(ready, event.purpose, event.host, event.allowed, event.reason)
+                        }
+                    }
+                    // 搜索按一次结果记聚合审计；页面读取逐跳记录审计（避免同一引擎重复事件）。
+                    webSearchService = WebSearchService()
+                    webPageReader = WebPageReader(audit = webAudit)
                     val memoryRepo = MemoryRepository(
                             candidateDao = ready.database.memoryCandidateDao(),
                             factDao = ready.database.memoryFactDao(),
@@ -423,7 +434,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         val pendingPage = _uiState.value.webPage
         val wantSearch = _uiState.value.webSearchEnabled
         val webContext = withContext(Dispatchers.IO) {
-            runCatching { buildWebContext(ready, prep.userMessage.content, pendingPage, wantSearch) }.getOrNull()
+            runCatching { buildWebContext(prep.userMessage.content, pendingPage, wantSearch) }.getOrNull()
         }
         if (webContext != null) {
             _uiState.update { state ->
@@ -443,14 +454,9 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         }.orEmpty()
         val memories = withContext(Dispatchers.IO) {
             val policy = memoryApiAccessPolicy
-            if (policy == null) {
-                rawMemories
-            } else {
-                val allowed = ArrayList<MemoryRetrievalService.RetrievedMemory>()
-                for (memory in rawMemories) {
-                    if (policy.isMemoryAllowed(memory.memoryId)) allowed.add(memory)
-                }
-                allowed
+            // P1-B / R-06：策略为空或判断失败时 fail-closed，绝不把原始检索结果直接注入。
+            MemoryInjectionPolicy.filterForCloud(rawMemories) { memoryId ->
+                policy?.isMemoryAllowed(memoryId) ?: false
             }
         }
         val memoryContext = if (memories.isEmpty()) {
@@ -690,7 +696,6 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     private suspend fun buildWebContext(
-        handle: AppContainer.Bootstrapped,
         userText: String,
         preview: ChatWebPageUi?,
         searchEnabled: Boolean,
@@ -711,13 +716,6 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         val url = UrlExtractor.firstUrl(userText)
         if (url != null) {
             val result = webPageReader.read(url)
-            recordWebAudit(
-                handle = handle,
-                purpose = "PAGE_READ",
-                host = runCatching { java.net.URI(url).host }.getOrNull(),
-                allowed = result is PageReadResult.Success,
-                reason = (result as? PageReadResult.Failed)?.code,
-            )
             return when (result) {
                 is PageReadResult.Success -> ChatWebContextBuilder.fromPage(result.page)
                 is PageReadResult.Failed -> ChatWebContext(
@@ -732,26 +730,21 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         }
         if (!searchEnabled) return null
         val outcome = webSearchService.search(userText, maxResults = 6)
-        recordWebAudit(
-            handle = handle,
-            purpose = "WEB_SEARCH",
-            host = "search",
-            allowed = outcome.errorCode == null || outcome.hits.isNotEmpty(),
-            reason = outcome.errorCode,
-        )
+        handle?.let { ready ->
+            recordWebAudit(
+                handle = ready,
+                purpose = "WEB_SEARCH",
+                host = "search",
+                allowed = outcome.errorCode == null || outcome.hits.isNotEmpty(),
+                reason = outcome.errorCode,
+            )
+        }
         if (outcome.errorCode != null) return ChatWebContextBuilder.fromSearch(outcome)
         val topHits = outcome.hits.take(2)
         val pages: Map<String, WebPage> = coroutineScope {
             topHits.map { hit ->
                 async {
                     val result = runCatching { webPageReader.read(hit.url) }.getOrNull()
-                    recordWebAudit(
-                        handle = handle,
-                        purpose = "PAGE_READ",
-                        host = runCatching { java.net.URI(hit.url).host }.getOrNull(),
-                        allowed = result is PageReadResult.Success,
-                        reason = (result as? PageReadResult.Failed)?.code,
-                    )
                     if (result is PageReadResult.Success) hit.url to result.page else null
                 }
             }.awaitAll().filterNotNull().toMap()

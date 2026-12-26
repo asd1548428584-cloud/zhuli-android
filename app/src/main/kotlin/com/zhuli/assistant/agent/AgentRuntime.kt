@@ -30,6 +30,8 @@ import com.zhuli.assistant.core.data.repository.MemoryRepository
 import com.zhuli.assistant.core.data.repository.ReminderRepository
 import com.zhuli.assistant.core.data.repository.ToolExecutionRepository
 import com.zhuli.assistant.di.AppContainer
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.UUID
 
 sealed interface AgentOutcome {
@@ -106,6 +108,11 @@ class AgentRuntime(
     private val policyEngine = PolicyEngine()
     private val permissionState = AndroidPermissionState()
 
+    // B3：任务变更互斥（task-10 竞态修复）：串行化 executeTask/approveAndContinue/denyApproval/cancelTask
+    // 的公开入口，使“取消”与“批准后执行”不可能交错——取消先落库时，批准路径的三次状态检查必然拒绝，
+    // 工具执行器调用为 0。仅这四个公开入口持锁；runSteps/executeApprovedStep 等内部方法不加锁，避免死锁。
+    private val mutationMutex = Mutex()
+
     // B2：审批参数持久化在 approval.argsJson（SQLCipher），不再依赖进程内 map，重启后可恢复。
 
     // ---- 计划 ----
@@ -174,19 +181,21 @@ class AgentRuntime(
     // ---- 执行 ----
 
     suspend fun executeTask(taskId: String): AgentOutcome {
-        val task = taskRepository.getTask(taskId) ?: return AgentOutcome.Rejected("TASK_NOT_FOUND")
-        if (task.status != TaskStatus.READY) {
-            return AgentOutcome.Rejected("TASK_NOT_EXECUTABLE:${task.status.name}")
+        return mutationMutex.withLock {
+            val task = taskRepository.getTask(taskId) ?: return AgentOutcome.Rejected("TASK_NOT_FOUND")
+            if (task.status != TaskStatus.READY) {
+                return AgentOutcome.Rejected("TASK_NOT_EXECUTABLE:${task.status.name}")
+            }
+            if (!taskRepository.transition(taskId, TaskStatus.RUNNING, System.currentTimeMillis())) {
+                return AgentOutcome.Rejected("ILLEGAL_TRANSITION")
+            }
+            val plan = taskRepository.listPlans(taskId).firstOrNull()
+                ?: return failTask(taskId, "NO_PLAN")
+            val parsed = PlanJsonParser.parse(plan.planJson, coreRegistry, AgentLimits(maxSteps = PlanJsonParser.MAX_STEPS))
+            val steps = (parsed as? PlanParseResult.Parsed)?.steps
+                ?: return failTask(taskId, (parsed as PlanParseResult.Rejected).code)
+            runSteps(task, steps, startIndex = 0)
         }
-        if (!taskRepository.transition(taskId, TaskStatus.RUNNING, System.currentTimeMillis())) {
-            return AgentOutcome.Rejected("ILLEGAL_TRANSITION")
-        }
-        val plan = taskRepository.listPlans(taskId).firstOrNull()
-            ?: return failTask(taskId, "NO_PLAN")
-        val parsed = PlanJsonParser.parse(plan.planJson, coreRegistry, AgentLimits(maxSteps = PlanJsonParser.MAX_STEPS))
-        val steps = (parsed as? PlanParseResult.Parsed)?.steps
-            ?: return failTask(taskId, (parsed as PlanParseResult.Rejected).code)
-        return runSteps(task, steps, startIndex = 0)
     }
 
     /** 从 startIndex 起顺序执行；R2 步骤生成审批并暂停（WAITING_APPROVAL）。 */
@@ -259,108 +268,114 @@ class AgentRuntime(
 
     /** 批准并继续：decide(APPROVED) → 精确绑定校验 → 幂等执行该步 → 继续剩余步骤。 */
     suspend fun approveAndContinue(taskId: String, approvalId: String): AgentOutcome {
-        val approval = approvalRepository.get(approvalId)
-            ?: return AgentOutcome.Rejected("APPROVAL_NOT_FOUND")
-        if (approval.taskId != taskId) return AgentOutcome.Rejected("APPROVAL_BINDING_MISMATCH")
-        if (approval.status != ApprovalStatus.PENDING) {
-            return AgentOutcome.Rejected(
-                if (approval.status == ApprovalStatus.EXPIRED) "APPROVAL_EXPIRED" else "APPROVAL_ALREADY_DECIDED",
+        return mutationMutex.withLock {
+            val approval = approvalRepository.get(approvalId)
+                ?: return AgentOutcome.Rejected("APPROVAL_NOT_FOUND")
+            if (approval.taskId != taskId) return AgentOutcome.Rejected("APPROVAL_BINDING_MISMATCH")
+            if (approval.status != ApprovalStatus.PENDING) {
+                return AgentOutcome.Rejected(
+                    if (approval.status == ApprovalStatus.EXPIRED) "APPROVAL_EXPIRED" else "APPROVAL_ALREADY_DECIDED",
+                )
+            }
+            val rawArgs = approvalRepository.rawArgs(approvalId)
+                ?: return AgentOutcome.Rejected("APPROVAL_ARGS_UNAVAILABLE")
+            val args = AgentArgsCodec.decode(rawArgs)
+            // B2：批准前确认任务仍可执行（未取消/未终止）。
+            val preTask = taskRepository.getTask(taskId) ?: return AgentOutcome.Rejected("TASK_NOT_FOUND")
+            if (preTask.status in TaskStateMachine.TERMINAL) {
+                return AgentOutcome.Rejected("TASK_NOT_APPROVABLE:${preTask.status.name}")
+            }
+            if (!approvalRepository.decide(approvalId, ApprovalStatus.APPROVED, decidedBy = "USER")) {
+                return AgentOutcome.Rejected("APPROVAL_DECIDE_FAILED")
+            }
+            // decide 之后重新读取：ApprovalValidator 要求状态为 APPROVED 且未消费。
+            val decided = approvalRepository.get(approvalId)
+                ?: return AgentOutcome.Rejected("APPROVAL_NOT_FOUND")
+            val descriptor = coreRegistry.resolve(decided.toolId, decided.toolVersion)
+                ?: return AgentOutcome.Rejected("TOOL_NOT_REGISTERED")
+            val validation = ApprovalValidator.validate(
+                ApprovalRequest(
+                    taskId = taskId,
+                    stepId = decided.stepId,
+                    toolCallId = decided.toolCallId,
+                    descriptor = descriptor,
+                    args = args,
+                    policyVersion = POLICY_VERSION,
+                ),
+                decided,
+                System.currentTimeMillis(),
             )
-        }
-        val rawArgs = approvalRepository.rawArgs(approvalId)
-            ?: return AgentOutcome.Rejected("APPROVAL_ARGS_UNAVAILABLE")
-        val args = AgentArgsCodec.decode(rawArgs)
-        // B2：批准前确认任务仍可执行（未取消/未终止）。
-        val preTask = taskRepository.getTask(taskId) ?: return AgentOutcome.Rejected("TASK_NOT_FOUND")
-        if (preTask.status in TaskStateMachine.TERMINAL) {
-            return AgentOutcome.Rejected("TASK_NOT_APPROVABLE:${preTask.status.name}")
-        }
-        if (!approvalRepository.decide(approvalId, ApprovalStatus.APPROVED, decidedBy = "USER")) {
-            return AgentOutcome.Rejected("APPROVAL_DECIDE_FAILED")
-        }
-        // decide 之后重新读取：ApprovalValidator 要求状态为 APPROVED 且未消费。
-        val decided = approvalRepository.get(approvalId)
-            ?: return AgentOutcome.Rejected("APPROVAL_NOT_FOUND")
-        val descriptor = coreRegistry.resolve(decided.toolId, decided.toolVersion)
-            ?: return AgentOutcome.Rejected("TOOL_NOT_REGISTERED")
-        val validation = ApprovalValidator.validate(
-            ApprovalRequest(
-                taskId = taskId,
-                stepId = decided.stepId,
-                toolCallId = decided.toolCallId,
-                descriptor = descriptor,
-                args = args,
-                policyVersion = POLICY_VERSION,
-            ),
-            decided,
-            System.currentTimeMillis(),
-        )
-        if (validation is ApprovalValidation.Invalid) {
-            return AgentOutcome.Rejected(validation.code)
-        }
-        val task = taskRepository.getTask(taskId) ?: return AgentOutcome.Rejected("TASK_NOT_FOUND")
-        // B2：decide 后再确认未被并发取消/终止；已取消任务绝不执行副作用。
-        if (task.status in TaskStateMachine.TERMINAL) {
-            return AgentOutcome.Rejected("TASK_NOT_APPROVABLE:${task.status.name}")
-        }
-        if (task.status == TaskStatus.WAITING_APPROVAL) {
-            taskRepository.transition(taskId, TaskStatus.RUNNING, System.currentTimeMillis())
-        }
-        val step = PlanStep(stepId = decided.stepId, toolId = decided.toolId, args = args)
-        when (val outcome = executeApprovedStep(task, step, descriptor, approvalId = approvalId)) {
-            is StepOutcome.Succeeded -> {
-                markStep(task.id, decided.stepId, "SUCCEEDED", summary = outcome.summary)
-                taskRepository.recordToolCall(task.id)
-                approvalRepository.consume(approvalId)
-                return continueRemainingSteps(task, approvedStepId = decided.stepId)
+            if (validation is ApprovalValidation.Invalid) {
+                return AgentOutcome.Rejected(validation.code)
             }
-
-            is StepOutcome.Failed -> {
-                markStep(taskId, decided.stepId, "FAILED", code = outcome.code)
-                return failTask(taskId, outcome.code ?: "EXECUTION_FAILED")
+            val task = taskRepository.getTask(taskId) ?: return AgentOutcome.Rejected("TASK_NOT_FOUND")
+            // B2：decide 后再确认未被并发取消/终止；已取消任务绝不执行副作用。
+            if (task.status in TaskStateMachine.TERMINAL) {
+                return AgentOutcome.Rejected("TASK_NOT_APPROVABLE:${task.status.name}")
             }
-
-            is StepOutcome.Unknown -> {
-                markStep(taskId, decided.stepId, "UNKNOWN")
-                return failTask(taskId, "EXECUTION_UNKNOWN")
+            if (task.status == TaskStatus.WAITING_APPROVAL) {
+                taskRepository.transition(taskId, TaskStatus.RUNNING, System.currentTimeMillis())
             }
+            val step = PlanStep(stepId = decided.stepId, toolId = decided.toolId, args = args)
+            when (val outcome = executeApprovedStep(task, step, descriptor, approvalId = approvalId)) {
+                is StepOutcome.Succeeded -> {
+                    markStep(task.id, decided.stepId, "SUCCEEDED", summary = outcome.summary)
+                    taskRepository.recordToolCall(task.id)
+                    approvalRepository.consume(approvalId)
+                    return continueRemainingSteps(task, approvedStepId = decided.stepId)
+                }
 
-            is StepOutcome.WaitingApproval -> return AgentOutcome.Rejected("UNEXPECTED_APPROVAL_REQUIRED")
+                is StepOutcome.Failed -> {
+                    markStep(taskId, decided.stepId, "FAILED", code = outcome.code)
+                    return failTask(taskId, outcome.code ?: "EXECUTION_FAILED")
+                }
+
+                is StepOutcome.Unknown -> {
+                    markStep(taskId, decided.stepId, "UNKNOWN")
+                    return failTask(taskId, "EXECUTION_UNKNOWN")
+                }
+
+                is StepOutcome.WaitingApproval -> return AgentOutcome.Rejected("UNEXPECTED_APPROVAL_REQUIRED")
+            }
         }
     }
 
     /** 拒绝审批：任务转 FAILED（WAITING_APPROVAL → FAILED 合法），步骤标 DENIED。 */
     suspend fun denyApproval(taskId: String, approvalId: String): AgentOutcome {
-        val approval = approvalRepository.get(approvalId)
-            ?: return AgentOutcome.Rejected("APPROVAL_NOT_FOUND")
-        if (approval.taskId != taskId) return AgentOutcome.Rejected("APPROVAL_BINDING_MISMATCH")
-        if (approval.status != ApprovalStatus.PENDING) {
-            return AgentOutcome.Rejected("APPROVAL_ALREADY_DECIDED")
-        }
-        if (!approvalRepository.decide(approvalId, ApprovalStatus.DENIED, decidedBy = "USER")) {
-            return AgentOutcome.Rejected("APPROVAL_DECIDE_FAILED")
-        }
-
-        taskRepository.getTask(taskId)?.let { task ->
-            if (task.status == TaskStatus.WAITING_APPROVAL) {
-                taskRepository.transition(taskId, TaskStatus.FAILED, System.currentTimeMillis())
+        return mutationMutex.withLock {
+            val approval = approvalRepository.get(approvalId)
+                ?: return AgentOutcome.Rejected("APPROVAL_NOT_FOUND")
+            if (approval.taskId != taskId) return AgentOutcome.Rejected("APPROVAL_BINDING_MISMATCH")
+            if (approval.status != ApprovalStatus.PENDING) {
+                return AgentOutcome.Rejected("APPROVAL_ALREADY_DECIDED")
             }
+            if (!approvalRepository.decide(approvalId, ApprovalStatus.DENIED, decidedBy = "USER")) {
+                return AgentOutcome.Rejected("APPROVAL_DECIDE_FAILED")
+            }
+
+            taskRepository.getTask(taskId)?.let { task ->
+                if (task.status == TaskStatus.WAITING_APPROVAL) {
+                    taskRepository.transition(taskId, TaskStatus.FAILED, System.currentTimeMillis())
+                }
+            }
+            markStep(taskId, approval.stepId, "DENIED")
+            return AgentOutcome.Rejected("DENIED")
         }
-        markStep(taskId, approval.stepId, "DENIED")
-        return AgentOutcome.Rejected("DENIED")
     }
 
     suspend fun cancelTask(taskId: String): AgentOutcome {
-        val task = taskRepository.getTask(taskId) ?: return AgentOutcome.Rejected("TASK_NOT_FOUND")
-        if (TaskStateMachine.TERMINAL.contains(task.status)) {
-            return AgentOutcome.Rejected("TASK_TERMINAL:${task.status.name}")
+        return mutationMutex.withLock {
+            val task = taskRepository.getTask(taskId) ?: return AgentOutcome.Rejected("TASK_NOT_FOUND")
+            if (TaskStateMachine.TERMINAL.contains(task.status)) {
+                return AgentOutcome.Rejected("TASK_TERMINAL:${task.status.name}")
+            }
+            if (!taskRepository.transition(taskId, TaskStatus.CANCELLED, System.currentTimeMillis())) {
+                return AgentOutcome.Rejected("ILLEGAL_TRANSITION")
+            }
+            // B2：取消任务同时作废其所有待审批项，防止旧审批被继续执行。
+            approvalRepository.cancelPendingForTask(taskId)
+            return AgentOutcome.Completed(taskId)
         }
-        if (!taskRepository.transition(taskId, TaskStatus.CANCELLED, System.currentTimeMillis())) {
-            return AgentOutcome.Rejected("ILLEGAL_TRANSITION")
-        }
-        // B2：取消任务同时作废其所有待审批项，防止旧审批被继续执行。
-        approvalRepository.cancelPendingForTask(taskId)
-        return AgentOutcome.Completed(taskId)
     }
 
     /** UI 刷新：清扫过期审批 + 任务/待审批快照（不含密钥）。 */
