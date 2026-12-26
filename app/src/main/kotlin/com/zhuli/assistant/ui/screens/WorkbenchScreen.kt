@@ -128,6 +128,7 @@ fun WorkbenchScreen(
                 item { ProbeCard(state, onWriteProbe) }
                 item { UsageCard(state.usage) }
                 item { QueueStatusCard(state.workbench) }
+                item { HealthStatusCard(state) }
                 item { InboxOverviewCard(state) }
                 item { AuditAndSourcesCard(state) }
                 item {
@@ -197,6 +198,23 @@ private fun QueueStatusCard(stats: WorkbenchStatsUi) {
         Spacer(Modifier.height(ZhuliDesign.Spacing.sm))
         Text(
             "累计成功 ${stats.jobSucceeded} · 失败 ${stats.jobFailed}",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun HealthStatusCard(state: AppUiState) {
+    InfoCard(title = "健康数据", modifier = Modifier.testTag("health_status")) {
+        if (state.healthAvailability.isBlank()) {
+            EmptyState(message = "健康数据未接入")
+        } else {
+            Text(state.healthAvailability, style = MaterialTheme.typography.bodyMedium)
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "仅能力状态，未读取真实数据（需在设备 Health Connect 授权后接入）",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

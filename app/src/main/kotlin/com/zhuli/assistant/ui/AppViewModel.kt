@@ -33,6 +33,8 @@ import com.zhuli.assistant.core.model.inbox.TimelineItem
 import com.zhuli.assistant.core.model.secret.SecretStoreOutcome
 import com.zhuli.assistant.di.AppContainer
 import com.zhuli.assistant.platform.capture.DefaultPackageAllowlist
+
+import com.zhuli.assistant.platform.capture.HealthConnectCapabilityProbe
 import com.zhuli.assistant.source.InstalledAppInfo
 import com.zhuli.assistant.source.SourceAccessManager
 import com.zhuli.assistant.source.SourceAccessPolicy
@@ -143,6 +145,8 @@ data class AppUiState(
     val sourceTimeline: List<TimelineItem> = emptyList(),
     /** 今日提醒（真实提醒数据）。 */
     val todayReminders: List<TodayReminderUi> = emptyList(),
+    /** A37：Health Connect 能力状态（仅能力探测，中文短句；未接入/探测失败为空）。 */
+    val healthAvailability: String = "",
 ) {
     val themeValue: String
         get() = settings.firstOrNull { it.definition.id == AppearanceCapabilityProvider.THEME_ID }?.value
@@ -583,6 +587,13 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
             val notificationRules = handle.notificationSources.all()
             val recentAudits = handle.outboundAudit.recent(8)
             val blockedAudits = handle.outboundAudit.blockedCount()
+            val healthAvailability = try {
+                HealthConnectCapabilityProbe.statusText(
+                    HealthConnectCapabilityProbe.probeFromContext(container.appContext()),
+                )
+            } catch (_: Exception) {
+                ""
+            }
             val jobCounts = BackgroundJobRepository(handle.database.backgroundJobDao()).countsByStatus()
             val memoryActiveFacts = MemoryRepository(
                 candidateDao = handle.database.memoryCandidateDao(),
@@ -646,6 +657,7 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
                 recentAudits = recentAudits,
                 blockedAuditCount = blockedAudits,
                 workbench = workbench,
+                healthAvailability = healthAvailability,
             )
         }
         _uiState.update {
@@ -665,6 +677,7 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
                 recentAudits = snapshot.recentAudits,
                 blockedAuditCount = snapshot.blockedAuditCount,
                 workbench = snapshot.workbench,
+                healthAvailability = snapshot.healthAvailability,
             )
         }
     }
@@ -684,6 +697,7 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
         val recentAudits: List<OutboundAuditEntity>,
         val blockedAuditCount: Int,
         val workbench: WorkbenchStatsUi,
+        val healthAvailability: String,
     )
 
     companion object {
