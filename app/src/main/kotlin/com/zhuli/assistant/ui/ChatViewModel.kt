@@ -3,6 +3,7 @@ package com.zhuli.assistant.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zhuli.assistant.capability.AiCapabilityProvider
+import com.zhuli.assistant.capability.PersonaCapabilityProvider
 import com.zhuli.assistant.core.ai.BudgetDecision
 import com.zhuli.assistant.core.ai.BudgetLimits
 import com.zhuli.assistant.core.ai.BudgetPeriods
@@ -487,7 +488,13 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 )
             }
             .orEmpty()
-        val conversationMessages = (memoryContext + listOfNotNull(
+        val personaTone = ready.settings.read(PersonaCapabilityProvider.TONE_ID) ?: "NEUTRAL"
+        val personaVerbosity = ready.settings.read(PersonaCapabilityProvider.VERBOSITY_ID) ?: "BALANCED"
+        val personaHumor = ready.settings.read(PersonaCapabilityProvider.HUMOR_ID)?.toIntOrNull() ?: 0
+        val personaProactiveness = ready.settings.read(PersonaCapabilityProvider.PROACTIVENESS_ID)?.toIntOrNull() ?: 1
+        val personaHint =
+            "表达风格：语气=$personaTone，详细程度=$personaVerbosity，幽默程度=$personaHumor/3，主动程度=$personaProactiveness/3。保持事实准确、不夸大；安全审批与隐私策略不受人格影响。"
+        val conversationMessages = (listOf(ChatMessage(ChatRole.SYSTEM, personaHint)) + memoryContext + listOfNotNull(
             webContext?.systemText?.let { ChatMessage(ChatRole.SYSTEM, it) },
         ) + prep.history).toMutableList()
         var accumulated = ""
