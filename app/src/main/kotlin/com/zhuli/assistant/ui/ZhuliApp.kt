@@ -31,8 +31,8 @@ import com.zhuli.assistant.ui.AgentUiState
 import com.zhuli.assistant.source.InstalledAppInfo
 
 enum class MainTab(val label: String, val glyph: String) {
-    TODAY("今日", "今"),
     CHAT("对话", "聊"),
+    TODAY("今日", "今"),
     WORKBENCH("工作台", "台"),
     MEMORY("记忆", "忆"),
     SETTINGS("设置", "设"),
