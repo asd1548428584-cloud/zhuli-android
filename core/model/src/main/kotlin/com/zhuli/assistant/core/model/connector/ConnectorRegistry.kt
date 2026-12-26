@@ -15,7 +15,7 @@ enum class ConnectorChannel {
     INTERNAL,
 }
 
-/** 单个连接器描述（数据域 + 渠道 + 是否需要 OAuth + 当前是否可用）。 */
+/** 单个连接器描述（数据域 + 渠道 + 是否需要 OAuth + 当前是否可用 + 可用性级别）。 */
 data class ConnectorDescriptor(
     val id: String,
     val displayName: String,
@@ -23,7 +23,19 @@ data class ConnectorDescriptor(
     val dataDomain: String,
     val requiresOAuth: Boolean = false,
     val available: Boolean = true,
-)
+    val availability: Availability = Availability.SUPPORTED,
+) {
+    /** 由渠道推导的访问方式（方案 2.4 accessMode）。 */
+    val accessMode: AccessMode
+        get() = when (channel) {
+            ConnectorChannel.API -> AccessMode.OAUTH_API
+            ConnectorChannel.SYSTEM_PROVIDER -> AccessMode.SYSTEM_PROVIDER
+            ConnectorChannel.SHARE -> AccessMode.SHARE_IMPORT
+            ConnectorChannel.NOTIFICATION -> AccessMode.NOTIFICATION_FALLBACK
+            ConnectorChannel.GUI -> AccessMode.GUI_FALLBACK
+            ConnectorChannel.INTERNAL -> AccessMode.SYSTEM_PROVIDER
+        }
+}
 
 /**
  * 连接器注册表骨架（A33/A34）。
