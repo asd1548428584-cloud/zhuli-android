@@ -47,4 +47,32 @@ class MemoryEvidenceCascadePolicyTest {
             assertThat(text.any { it in '\u4e00'..'\u9fff' }).isTrue()
         }
     }
+
+    @Test
+    fun selectFactsToTombstone_goneEvidence_externalTombstonedUserKept() {
+        val facts = listOf(
+            FactEvidence("factA", MemoryBasis.EXTERNAL_SOURCE, setOf("s1")),
+            FactEvidence("factB", MemoryBasis.USER_EXPLICIT, setOf("s1")),
+        )
+        val result = MemoryEvidenceCascadePolicy.selectFactsToTombstone(facts, goneSourceIds = setOf("s1"))
+        assertThat(result).containsExactly("factA").inOrder()
+    }
+
+    @Test
+    fun selectFactsToTombstone_sourceNotGone_notSelected() {
+        val facts = listOf(
+            FactEvidence("factC", MemoryBasis.EXTERNAL_SOURCE, setOf("s2")),
+        )
+        val result = MemoryEvidenceCascadePolicy.selectFactsToTombstone(facts, goneSourceIds = setOf("s1"))
+        assertThat(result).isEmpty()
+    }
+
+    @Test
+    fun selectFactsToTombstone_emptyEvidence_notSelected() {
+        val facts = listOf(
+            FactEvidence("factD", MemoryBasis.EXTERNAL_SOURCE, emptySet()),
+        )
+        val result = MemoryEvidenceCascadePolicy.selectFactsToTombstone(facts, goneSourceIds = setOf("s1"))
+        assertThat(result).isEmpty()
+    }
 }

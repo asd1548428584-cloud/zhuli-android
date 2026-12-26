@@ -19,6 +19,19 @@ enum class EvidenceCascadeAction {
     TOMBSTONE,
 }
 
+/**
+ * 数据层接线用的事实证据描述（验收 A20）。
+ *
+ * @param factId 事实唯一标识。
+ * @param basis 该事实的记忆依据。
+ * @param evidenceSourceIds 支撑该事实的证据来源 ID 集合。
+ */
+data class FactEvidence(
+    val factId: String,
+    val basis: MemoryBasis,
+    val evidenceSourceIds: Set<String>,
+)
+
 object MemoryEvidenceCascadePolicy {
 
     /** 属于“用户本人事实”的依据：由用户本人提供，不随外部来源消失而删除。 */
@@ -42,6 +55,28 @@ object MemoryEvidenceCascadePolicy {
             EvidenceCascadeAction.TOMBSTONE
         }
     }
+
+    /**
+     * 批量选择需要打墓碑的事实（数据层接线辅助，验收 A20）。
+     *
+     * 对每个事实：仅当其证据来源非空、且全部证据来源都已失效（⊆ [goneSourceIds]）时，
+     * 以 [decide] 判定；判定为 [EvidenceCascadeAction.TOMBSTONE] 的收集其 factId。
+     * 证据来源为空的事实不处理（不墓碑，避免误删无证据的旧数据）。
+     *
+     * @param facts 待判定的事实证据列表。
+     * @param goneSourceIds 已失效的来源 ID 集合。
+     * @return 需要打墓碑的 factId，按输入顺序返回。
+     */
+    fun selectFactsToTombstone(
+        facts: List<FactEvidence>,
+        goneSourceIds: Set<String>,
+    ): List<String> = facts
+        .filter { fact ->
+            fact.evidenceSourceIds.isNotEmpty() &&
+                goneSourceIds.containsAll(fact.evidenceSourceIds) &&
+                decide(fact.basis, allEvidenceSourcesGone = true) == EvidenceCascadeAction.TOMBSTONE
+        }
+        .map { it.factId }
 
     /** 返回给定动作的中文说明，便于日志/诊断。 */
     fun rationale(action: EvidenceCascadeAction): String = when (action) {
