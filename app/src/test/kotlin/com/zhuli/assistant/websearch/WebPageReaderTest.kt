@@ -37,9 +37,7 @@ class WebPageReaderTest {
      * 测试专用 DNS：MockWebServer 跑在 127.0.0.1，这里显式把主机名映射到它。
      * 仅用于本地测试；生产默认是 [PublicDns]，真实地址校验不会被绕过。
      */
-    private val testDns = dnsOf { hostname ->
-        listOf(InetAddress.getByName("127.0.0.1"))
-    }
+    private val testDns: Dns = Dns.SYSTEM
 
     /**
      * 网络层测试：显式注入测试专用 DNS（指向本地 MockWebServer）与宽松地址策略。
