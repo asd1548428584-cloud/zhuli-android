@@ -324,8 +324,10 @@ class WebPageReaderTest {
         val result = reader.read(pageUrl())
         assertThat(result).isEqualTo(PageReadResult.Failed(PageReadCodes.PRIVATE_ADDRESS_BLOCKED))
         assertThat(server.requestCount).isEqualTo(0)
+        // MockWebServer 的 URL host 在 Windows/Linux 上可能是 127.0.0.1 或 localhost，按实际 URL 断言。
+        val actualHost = URI(pageUrl()).host
         assertThat(events.single()).isEqualTo(
-            WebNetworkAuditEvent(WebAuditPurposes.PAGE_READ, "127.0.0.1", allowed = false, "non-public-address"),
+            WebNetworkAuditEvent(WebAuditPurposes.PAGE_READ, actualHost, allowed = false, "non-public-address"),
         )
     }
 
