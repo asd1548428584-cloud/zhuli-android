@@ -5,6 +5,7 @@ import com.zhuli.assistant.capability.AiCapabilityProvider
 import com.zhuli.assistant.capability.AppearanceCapabilityProvider
 import com.zhuli.assistant.capability.BackgroundCapabilityProvider
 import com.zhuli.assistant.capability.PersonaCapabilityProvider
+import com.zhuli.assistant.capability.ProactiveCapabilityProvider
 import com.zhuli.assistant.core.ai.ChatModelClient
 import com.zhuli.assistant.core.ai.OpenAiCompatibleClient
 import com.zhuli.assistant.core.data.db.ZhuliDatabase
@@ -237,6 +238,7 @@ class AppContainer(context: Context) {
         capabilityRegistry.register(AiCapabilityProvider())
         capabilityRegistry.register(BackgroundCapabilityProvider())
         capabilityRegistry.register(PersonaCapabilityProvider())
+        capabilityRegistry.register(ProactiveCapabilityProvider())
     }
 
     sealed interface BootOutcome {
@@ -330,6 +332,7 @@ class AppContainer(context: Context) {
             )
             appScope.launch {
                 runCatching { BackgroundRuntime.enqueueRetentionSweep(ready) }
+                runCatching { BackgroundRuntime.ensureProactiveScanScheduled(ready) }
             }
             BootOutcome.Ready(ready)
         } catch (_: Exception) {

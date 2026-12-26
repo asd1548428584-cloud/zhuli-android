@@ -17,6 +17,8 @@ import com.zhuli.assistant.di.AppContainer
 import com.zhuli.assistant.memory.EmbeddingIndexService
 import com.zhuli.assistant.memory.MemoryApiAccessPolicy
 import com.zhuli.assistant.memory.MemoryExtractionService
+import com.zhuli.assistant.proactive.AndroidProactiveNotifier
+import com.zhuli.assistant.proactive.ProactiveScanService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -37,6 +39,7 @@ object AppJobHandlers {
         BackgroundRuntime.Handlers.register(JobType.EMBEDDING_REBUILD, EmbeddingHandler(container))
         BackgroundRuntime.Handlers.register(JobType.DAILY_BRIEF, BriefHandler(container, weekly = false))
         BackgroundRuntime.Handlers.register(JobType.WEEKLY_REPORT, BriefHandler(container, weekly = true))
+        BackgroundRuntime.Handlers.register(JobType.PROACTIVE_SCAN, ProactiveScanHandler(container))
     }
 
     private fun memoryRepository(handle: AppContainer.Bootstrapped) = MemoryRepository(
@@ -165,6 +168,29 @@ object AppJobHandlers {
                 appendHistory = defaultBriefHistoryAppend(container),
                 reporter = reporter,
             )
+        }
+    }
+
+    /**
+     * P6：主动扫描 handler。只做本地提醒/诊断读写与通知；没有网络调用。
+     * 通知权限未授予/系统拒绝展示时不算任务失败（避免无效重试），由下一轮扫描再试。
+     */
+    private class ProactiveScanHandler(private val container: AppContainer) : BackgroundRuntime.JobHandler {
+        override suspend fun handle(
+            job: com.zhuli.assistant.core.data.db.BackgroundJobEntity,
+            context: BackgroundRuntime.JobContext,
+            reporter: BackgroundRuntime.JobProgressReporter,
+        ): BackgroundRuntime.JobResult {
+            val handle = (container.bootstrap() as? AppContainer.BootOutcome.Ready)?.handle
+                ?: return BackgroundRuntime.JobResult.RetryWait("BOOTSTRAP_NOT_READY")
+            reporter.report(0, 1, null)
+            return try {
+                ProactiveScanService().scan(handle, AndroidProactiveNotifier(container.appContext()))
+                reporter.report(1, 1, null)
+                BackgroundRuntime.JobResult.Success
+            } catch (_: Exception) {
+                BackgroundRuntime.JobResult.Fail("PROACTIVE_SCAN_FAILED")
+            }
         }
     }
 

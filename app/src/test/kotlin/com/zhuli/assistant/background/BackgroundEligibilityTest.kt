@@ -85,6 +85,7 @@ class BackgroundEligibilityTest {
     fun localJobsDoNotRequireNetwork() {
         assertThat(JobNetworkRequirements.requiresNetwork(JobType.RETENTION_SWEEP)).isFalse()
         assertThat(JobNetworkRequirements.requiresNetwork(JobType.BACKUP)).isFalse()
+        assertThat(JobNetworkRequirements.requiresNetwork(JobType.PROACTIVE_SCAN)).isFalse()
     }
 
     @Test

@@ -13,6 +13,8 @@ object JobType {
     const val BACKUP = "BACKUP"
     const val DAILY_BRIEF = "DAILY_BRIEF"
     const val WEEKLY_REPORT = "WEEKLY_REPORT"
+    /** P6：主动扫描已到时但未被闹钟送达的提醒，并在用户门控允许时补发通知。 */
+    const val PROACTIVE_SCAN = "PROACTIVE_SCAN"
 }
 
 /** 后台任务状态（§10.2）。 */

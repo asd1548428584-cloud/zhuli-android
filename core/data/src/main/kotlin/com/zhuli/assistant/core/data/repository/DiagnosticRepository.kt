@@ -49,6 +49,20 @@ class DiagnosticRepository(
         emptyList()
     }
 
+    /**
+     * P6：按固定 category/code 读取最近事件（仍受 200 条上限约束），
+     * 供主动提醒门控统计“当日送达数 / 最近送达时间 / 同触发时刻已送达”。
+     */
+    suspend fun recentByCode(
+        category: String,
+        code: String,
+        limit: Int = 200,
+    ): List<DiagnosticEvent> = try {
+        dao.recentByCode(category, code, limit.coerceIn(1, 200)).map { it.toDomain() }
+    } catch (_: Exception) {
+        emptyList()
+    }
+
     suspend fun count(): Int = try {
         dao.count()
     } catch (_: Exception) {

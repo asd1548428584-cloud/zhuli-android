@@ -14,6 +14,9 @@ interface DiagnosticDao {
     @Query("SELECT * FROM diagnostic_event ORDER BY id DESC LIMIT :limit")
     suspend fun recent(limit: Int): List<DiagnosticEventEntity>
 
+    @Query("SELECT * FROM diagnostic_event WHERE category = :category AND code = :code ORDER BY id DESC LIMIT :limit")
+    suspend fun recentByCode(category: String, code: String, limit: Int): List<DiagnosticEventEntity>
+
     @Query("SELECT * FROM diagnostic_event WHERE id = :id")
     suspend fun getById(id: Long): DiagnosticEventEntity?
 

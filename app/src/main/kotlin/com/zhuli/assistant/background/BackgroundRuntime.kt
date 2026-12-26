@@ -304,6 +304,7 @@ object BackgroundRuntime {
         JobType.BACKUP,
         JobType.DAILY_BRIEF,
         JobType.WEEKLY_REPORT,
+        JobType.PROACTIVE_SCAN,
     )
 
     private fun baseAttributes(job: BackgroundJobEntity, lease: JobLease): Map<String, String> = mapOf(
@@ -368,6 +369,28 @@ object BackgroundRuntime {
             )
         }
     }
+
+    /**
+     * P6：按 15 分钟时间桶幂等入队主动扫描（同桶重复调用不会重复入队）。
+     * 仅本地读提醒/诊断并受用户门控发通知，不需要网络、不消耗模型预算。
+     */
+    suspend fun ensureProactiveScanScheduled(handle: AppContainer.Bootstrapped): String? {
+        val jobs = BackgroundJobRepository(handle.database.backgroundJobDao())
+        val now = System.currentTimeMillis()
+        val bucket = now / PROACTIVE_SCAN_BUCKET_MILLIS
+        return runCatching {
+            jobs.enqueue(
+                BackgroundJobInput(
+                    jobType = JobType.PROACTIVE_SCAN,
+                    notBefore = now,
+                    priority = 7,
+                    dedupeKey = "proactive-scan:$bucket",
+                ),
+            )
+        }.getOrNull()
+    }
+
+    private const val PROACTIVE_SCAN_BUCKET_MILLIS: Long = 15 * 60_000L
 
     private object RetentionSweepHandler : JobHandler {
         override suspend fun handle(

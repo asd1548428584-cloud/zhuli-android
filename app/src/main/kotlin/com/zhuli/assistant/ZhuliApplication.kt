@@ -15,5 +15,7 @@ class ZhuliApplication : Application() {
         container.installCaptureRuntime()
         AppJobHandlers.install(container)
         BackgroundScheduler.ensureScheduled(this)
+        // P6：进程启动时尽快跑一次本地队列（含当轮 PROACTIVE_SCAN），不必等一小时周期。
+        BackgroundScheduler.scheduleImmediate(this)
     }
 }
