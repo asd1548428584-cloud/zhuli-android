@@ -41,6 +41,7 @@ import com.zhuli.assistant.ui.AppUiState
 import com.zhuli.assistant.ui.AppViewModel
 import com.zhuli.assistant.ui.ChatMessageUi
 import com.zhuli.assistant.ui.ChatPendingWriteUi
+import com.zhuli.assistant.ui.ChatMatchedExperienceUi
 import com.zhuli.assistant.ui.ChatToolCallUi
 import com.zhuli.assistant.ui.ChatUiState
 import com.zhuli.assistant.ui.ChatWebPageUi
@@ -193,6 +194,9 @@ private fun ChatMessageList(
         if (state.webNotice != null || state.webError != null || state.webSources.isNotEmpty()) {
             item { ChatWebSourcesCard(state) }
         }
+        if (state.matchedExperiences.isNotEmpty()) {
+            item(key = "experience-matches") { ChatExperienceMatchesCard(state.matchedExperiences) }
+        }
         if (state.messages.isEmpty()) {
             item {
                 InfoCardText(
@@ -211,6 +215,30 @@ private fun ChatMessageList(
             item(key = "pending-write-${pending.approvalId}") {
                 ChatPendingWriteCard(pending, onApprovePendingWrite, onDenyPendingWrite)
             }
+        }
+    }
+}
+
+@Composable
+private fun ChatExperienceMatchesCard(matches: List<ChatMatchedExperienceUi>) {
+    Card(modifier = Modifier.fillMaxWidth().testTag("chat_experience_matches")) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Text("参考已批准经验（仅建议，不绕过审批）", style = MaterialTheme.typography.titleSmall)
+            Spacer(Modifier.height(4.dp))
+            matches.forEach { match ->
+                Text(
+                    "${if (match.kind == "INSTRUCTION") "常用指令" else "经验"} · ${match.title} · 匹配 ${(match.score * 100).toInt()}%",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("chat_experience_match_${match.id}"),
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "只作为流程/模板参考；不会复用旧参数或审批令牌，R2 写操作每次仍需你批准。",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }

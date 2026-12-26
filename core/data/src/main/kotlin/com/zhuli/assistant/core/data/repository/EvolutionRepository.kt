@@ -23,6 +23,8 @@ object ExperienceKind {
 
 /** 经验状态。 */
 object ExperienceStatus {
+    /** P5：由重复任务历史生成、等待用户批准的候选；未批准前不参与 Chat 复用。 */
+    const val CANDIDATE = "CANDIDATE"
     const val ACTIVE = "ACTIVE"
     const val ARCHIVED = "ARCHIVED"
     const val DISABLED = "DISABLED"
@@ -125,6 +127,13 @@ class LearnedExperienceRepository(
 
     suspend fun recordFailure(id: String) {
         dao.recordFailure(id, clock())
+    }
+
+    /** P5：删除经验/版本（仅删除数据库行；是否删除整条版本链由上层决定）。 */
+    suspend fun delete(id: String): Boolean = try {
+        dao.deleteById(id) > 0
+    } catch (_: Exception) {
+        false
     }
 }
 

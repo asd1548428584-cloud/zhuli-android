@@ -103,6 +103,9 @@ interface LearnedExperienceDao {
 
     @Query("UPDATE learned_experience SET failureCount = failureCount + 1, updatedAt = :now WHERE id = :id")
     suspend fun recordFailure(id: String, now: Long): Int
+
+    @Query("DELETE FROM learned_experience WHERE id = :id")
+    suspend fun deleteById(id: String): Int
 }
 
 /** 备份清单 DAO（§12.3）。 */

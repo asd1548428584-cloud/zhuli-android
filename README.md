@@ -1,4 +1,4 @@
-# zhuli · 独立原生 Android 工程（P1-A 已提交 `3b8f5c6`；P1-B 已随统一提交交付；P2–P7 与 P9 Release/备份首批随最终统一提交交付，P3 含信息箱真实化首批；原基线 1.2.0 · `d9b5440`）
+# zhuli · 独立原生 Android 工程（P1-A 已提交 `3b8f5c6`；P1-B 已随统一提交交付；P2–P7 与 P9 Release/备份首批随最终统一提交交付，P3 含信息箱真实化、P5 含经验学习与复用首批；原基线 1.2.0 · `d9b5440`）
 
 按《zhuli 产品技术开发总规格 V1.4》建立的**新独立原生 Android 工程**，不是旧 LastChat/RikkaHub 壳的延续。
 产品定位：聊天为主入口、Android 本机能力为执行基础、云端模型为推理核心的本地优先个人助理。
@@ -9,7 +9,7 @@ GitHub：<https://github.com/asd1548428584-cloud/zhuli-android>（Public，`main
 > **P1-A（后台可靠性与状态真实性专项）已提交并推送**：commit [`3b8f5c6b71cb21d504e55d91d5751139dadc3c96`](https://github.com/asd1548428584-cloud/zhuli-android/commit/3b8f5c6b71cb21d504e55d91d5751139dadc3c96)（短 `3b8f5c6`），CI Run [`51916467495`](https://github.com/asd1548428584-cloud/zhuli-android/actions/runs/51916467495) **success**（head_sha=`3b8f5c6`）。
 > 本文档记录的是 P1-A 代码提交 `3b8f5c6` 的验证结果；文档同步提交只做记录更新，不改变代码或验证结果。
 > **P1-B（隐私与数据生命周期专项）已随统一提交交付**：R-06/R-09/来源删除级联/审批取消竞态代码完成 + 自动化验证通过（见下）；统一提交不写新 commit SHA / CI Run，P1-A `3b8f5c6` 与原基线 `d9b5440` 历史记录保留。
-> **P2–P7 各首批增量（P2 聊天写桥/工具可见、P3 来源幂等键+撤权门控与**信息箱真实化首批（业务域 canonicalKey/真实处理状态/信息箱交互）**、P4 记忆注入限额、P5 工作流分支校验、P6 主动服务与通知反馈、P7 UI 收敛首批）与 P9 Release 链路与备份 E2E 首批（R8/资源收缩、keystore.properties 可选签名、CI Release 门禁与产物上传、备份导出恢复 E2E）已随最终统一提交交付**：代码完成 + 自动化验证通过（见下）；最终统一提交不写新 commit SHA / CI Run（尚未产生），P1-A/P1-B 历史提交与 CI 记录保留。上一提交 `fc605f2`（CI Run `51936008350` success），本批最终提交后以新 CI 为准。
+> **P2–P7 各首批增量（P2 聊天写桥/工具可见、P3 来源幂等键+撤权门控与**信息箱真实化首批（业务域 canonicalKey/真实处理状态/信息箱交互）**、P4 记忆注入限额、**P5 工作流分支校验与经验学习与复用首批（候选生产/生命周期版本/Chat 匹配注入/UI 管理）**、P6 主动服务与通知反馈、P7 UI 收敛首批）与 P9 Release 链路与备份 E2E 首批（R8/资源收缩、keystore.properties 可选签名、CI Release 门禁与产物上传、备份导出恢复 E2E）已随最终统一提交交付**：代码完成 + 自动化验证通过（见下）；最终统一提交不写新 commit SHA / CI Run（尚未产生），P1-A/P1-B 历史提交与 CI 记录保留。上一提交 `9ab71c9`（CI Run `51941629419` success），本批最终提交后以新 CI 为准。
 
 > **当前总方案**：《[zhuli 个人助理 Android 项目总体建设方案 V2.0](docs/plans/zhuli_个人助理_成熟产品标准_总体建设方案_V2.0.md)》
 > 已入库 `docs/plans/`，是产品标准、架构原则与阶段顺序（P0–P9）的唯一总方案事实源；
@@ -52,30 +52,30 @@ GitHub：<https://github.com/asd1548428584-cloud/zhuli-android>（Public，`main
 | Debug APK | **46,016,194 字节**，SHA-256 `DB8CF212E368A9041FE17A157CC46885D73BF8C41BE2392EF69E0308CFD38CE6`（含 P1-B 改动；P1-A `3b8f5c6` APK 为 46,765,089 字节） |
 | 证据 | `docs/evidence/P1-B-验证记录.md` |
 
-**P2–P7 各首批增量（随最终统一提交交付，代码完成 + 自动化验证通过；含 P3 信息箱真实化首批）**
+**P2–P7 各首批增量（随最终统一提交交付，代码完成 + 自动化验证通过；含 P3 信息箱真实化、P5 经验学习与复用首批）**
 
 | 项 | 值 |
 |---|---|
-| 增量内容 | P2：Chat 写操作审批桥（requestDirectToolCall→PolicyEngine→ApprovalBinder→持久化审批→WaitingApproval；R0 直接执行、R2 生成 ChatPendingWriteUi 预览卡 chat_write_preview/approve/deny；批准只对当次参数生效）+ 工具调用可见卡片 + 多轮预算重查与重复调用上限（TOOL_CALL_LOOP_STOPPED）+ AgentViewModel 风险等级走 riskLevelOf；P3：CaptureKeyFactory 内容哈希幂等键（分享/短信/通知）、MemoryExtractionAccessPolicy 来源 enabled 检查（撤权后已入队任务不出网）、**信息箱真实化首批**（InboxCanonicalKey 业务域键：calendar:event / parcel:承运商:运单号 / pickup:取件码 / reminder:<id> / raw fallback；InboxProjection 真实处理状态与证据计数；Workbench 信息箱搜索/渠道/状态筛选、展开证据详情、忽略/恢复显示/整条重新处理/逐来源删除；数据库 v8 inboxState）；P4：MemoryInjectionPolicy 默认 5 条/1200 字符限额+敏感二次过滤；P5：WorkflowExecutor branchOnTrue/branchOnFalse 分支跳转与汇聚、WorkflowValidator 拒绝未知/向后/自指分支；P6：主动服务与通知反馈（见专项证据）；P7：工具卡/审批卡有效期与过期禁用、ZhuliDesign.Success 成功色、SettingsMessage 分色、Today bootBlocked 错误态 |
-| JVM 单元测试 | **854 / 854 通过**（最终统一提交全量；P3 后干净重建：core:model 98→104 +6、app 369→374 +5） |
+| 增量内容 | P2：Chat 写操作审批桥（requestDirectToolCall→PolicyEngine→ApprovalBinder→持久化审批→WaitingApproval；R0 直接执行、R2 生成 ChatPendingWriteUi 预览卡 chat_write_preview/approve/deny；批准只对当次参数生效）+ 工具调用可见卡片 + 多轮预算重查与重复调用上限（TOOL_CALL_LOOP_STOPPED）+ AgentViewModel 风险等级走 riskLevelOf；P3：CaptureKeyFactory 内容哈希幂等键（分享/短信/通知）、MemoryExtractionAccessPolicy 来源 enabled 检查（撤权后已入队任务不出网）、**信息箱真实化首批**（InboxCanonicalKey 业务域键：calendar:event / parcel:承运商:运单号 / pickup:取件码 / reminder:<id> / raw fallback；InboxProjection 真实处理状态与证据计数；Workbench 信息箱搜索/渠道/状态筛选、展开证据详情、忽略/恢复显示/整条重新处理/逐来源删除；数据库 v8 inboxState）；P4：MemoryInjectionPolicy 默认 5 条/1200 字符限额+敏感二次过滤；**P5 经验学习与复用首批**（ExperienceCandidateProducer/Service 从 COMPLETED 任务历史生成 CANDIDATE 候选、稳定 id、SecretScanner 过滤、写工具逐次审批标注；ExperienceLifecycle 版本链 approve/disable/edit/rollback/delete；ExperienceMatcher 仅 ACTIVE 匹配+数字归一+Dice；ExperiencePromptBuilder SYSTEM 约束"仅建议不绕过审批"；Chat matchedExperiences 注入+ChatExperienceMatchesCard；LearningSection 候选生成/批准/停用/启用/回滚/编辑/删除 UI）；P5 工作流分支：WorkflowExecutor branchOnTrue/branchOnFalse 分支跳转与汇聚、WorkflowValidator 拒绝未知/向后/自指分支；P6：主动服务与通知反馈（见专项证据）；P7：工具卡/审批卡有效期与过期禁用、ZhuliDesign.Success 成功色、SettingsMessage 分色、Today bootBlocked 错误态 |
+| JVM 单元测试 | **870 / 870 通过**（最终统一提交全量；P5 后干净重建：app 374→390 +16） |
 | core:data instrumented（zhuli_api36 模拟器 API36/16KB） | 55 / 55 通过（含 DatabaseEncryptionTest，验证 v1→v8） |
-| app UI instrumented（zhuli_api36 模拟器） | **5 / 5 通过**（MainNavigationTest + BackupRoundTripInstrumentedTest + InboxProjectionInstrumentedTest + InboxUiInstrumentedTest + ProactiveScanInstrumentedTest） |
+| app UI instrumented（zhuli_api36 模拟器） | **6 / 6 通过**（MainNavigationTest + BackupRoundTripInstrumentedTest + InboxProjectionInstrumentedTest + InboxUiInstrumentedTest + ExperienceFlowInstrumentedTest + ProactiveScanInstrumentedTest） |
 | Android lint | **0 error**（17 warning + 1 hint，既有项，改动文件无新增告警） |
 | 16 KB 静态门禁 | PASS（Debug 与未签名 Release 均 PASS，8 native entries） |
-| Debug APK | **46,344,021 字节**，SHA-256 `DECB15244D26410DE79D5F4F8DF8D7170EA25D96B33796D7A1137AFB943EE4A3`（含本批改动；P1-B APK 为 46,016,194 字节） |
-| 证据 | `docs/evidence/P3-信息箱真实化首批-验证记录.md`、`docs/evidence/P6-主动服务与通知反馈-验证记录.md`（P6 批次快照）、`docs/evidence/P2-P5-首批增量-验证记录.md`（历史批次快照） |
+| Debug APK | **46,491,477 字节**，SHA-256 `9C369440F9D229C4517D2541CDFDCF7F2CEF14A039A255DD73DC4E0CA85579C6`（含本批改动；P1-B APK 为 46,016,194 字节） |
+| 证据 | `docs/evidence/P5-经验学习与复用首批-验证记录.md`、`docs/evidence/P3-信息箱真实化首批-验证记录.md`、`docs/evidence/P6-主动服务与通知反馈-验证记录.md`（批次快照）、`docs/evidence/P2-P5-首批增量-验证记录.md`（历史批次快照） |
 
 **P9 Release 链路与备份 E2E 首批（随最终统一提交交付，代码完成 + 自动化验证通过；P9 仍 PARTIAL）**
 
 | 项 | 值 |
 |---|---|
 | P9 状态 | **代码完成 + 自动化验证通过，但 P9 仍 PARTIAL**：Release 构建链路（R8+资源收缩+keystore.properties 可选签名）、CI Release 门禁（assembleRelease/lintVitalRelease/16KB/产物上传）、备份导出恢复 E2E 首批落地；无真实发布签名、无真机、三 AVD 未全跑、未 AAB/上架（见阻塞） |
-| `:app:assembleRelease` / `:app:lintVitalRelease` | 均 BUILD SUCCESSFUL；R8 后未签名 Release APK **12,085,719 字节**，SHA-256 `F25A61250A72549AF1BE5034F181494CDEF6D6BCB23F154DB54550B713A06D86` |
-| mapping.txt | **49,359,515 字节**（`app/build/outputs/mapping/release/mapping.txt`，随发布保存） |
+| `:app:assembleRelease` / `:app:lintVitalRelease` | 均 BUILD SUCCESSFUL；R8 后未签名 Release APK **12,134,871 字节**，SHA-256 `39D95C45A0ABAABCDEA3C1EE6C4CFBEB1F240C01812512B80118D7193747EE3E` |
+| mapping.txt | **50,078,376 字节**（`app/build/outputs/mapping/release/mapping.txt`，随发布保存） |
 | check-16kb / zipalign（未签名 Release APK） | PASS |
-| 冒烟签名（一次性密钥，非发布密钥） | signed APK **12,093,911 字节** SHA-256 `1434163EDD153DE4B387B6A2352534B0089AF49241143296FFC2AB167D5F4791`，apksigner v2 验证通过；`zhuli_api36` 安装启动 MainActivity（冷启动 937ms）、五页切换后回到对话，进程存活、logcat 无致命异常；删除临时密钥后重建未签名 Release 指纹复现 F25A…6D86 |
-| App instrumented（`zhuli_api36`） | **5 / 5 通过**（MainNavigationTest 1 + BackupRoundTripInstrumentedTest 1 + InboxProjectionInstrumentedTest 1 + InboxUiInstrumentedTest 1 + ProactiveScanInstrumentedTest 1：真实加密库 export→preview→未确认拒绝→错口令拒绝→confirmed restore RequiresRestart 且主题 LIGHT→DARK） |
-| Debug APK（最终统一提交构建） | **46,344,021 字节**，SHA-256 `DECB1524…EE4A3` |
+| 冒烟签名（一次性密钥，非发布密钥） | signed APK **12,143,063 字节** SHA-256 `24A428691C22AD2A9776CB32F595145CA6FB28163883FB0E15DA2B0907094816`，apksigner v2 验证通过；`zhuli_api36` wipe 后安装启动 MainActivity（冷启动 3284ms）、五页签点击后进程存活、logcat 无致命异常；删除临时密钥后重建未签名 Release 指纹复现 39D95C…7EE3E |
+| App instrumented（`zhuli_api36`） | **6 / 6 通过**（MainNavigationTest 1 + BackupRoundTripInstrumentedTest 1 + InboxProjectionInstrumentedTest 1 + InboxUiInstrumentedTest 1 + ExperienceFlowInstrumentedTest 1 + ProactiveScanInstrumentedTest 1：真实加密库 export→preview→未确认拒绝→错口令拒绝→confirmed restore RequiresRestart 且主题 LIGHT→DARK） |
+| Debug APK（最终统一提交构建） | **46,491,477 字节**，SHA-256 `9C369440…5579C6` |
 | 证据 | `docs/evidence/P9-Release与备份验证记录.md`、`docs/release/发布候选说明.md` |
 
 | 项 | 值 |
@@ -119,16 +119,16 @@ GitHub：<https://github.com/asd1548428584-cloud/zhuli-android>（Public，`main
 | B3.5 GUI 跨应用自动化 | TODO | 无障碍服务未做，V2.0 列为后期可选 |
 | B4 采集/后台队列/提醒闭环 | PARTIAL | FIRED 回写 + 开机重排 + **P1-A 后台可靠性（R-01~R-05：租约 fencing/续租、eligibility 真实门控、网络领取过滤、简报分段、提醒统一字符串 ID）已完成并验证**；**P3 首批：来源幂等键改内容哈希（CaptureKeyFactory，分享/短信/通知）、撤权后已入队任务不出网、信息箱真实化（业务域 canonicalKey calendar:event/parcel/pickup/reminder、InboxProjection 真实处理状态与证据计数、搜索/筛选/忽略/恢复/重新处理/逐来源删除，数据库 v8 inboxState）已完成并验证**；剩余：MEMORY_MAINTENANCE/BACKUP 未实现、其他业务域 canonicalKey 与整事件删除/批量操作未做 |
 | B5 自动记忆闭环 | DONE | Chat 语义检索 + 对话结束抽取管线 + CHAT 源保守自动保存 |
-| B6 经验学习与技能 | DONE | 统一真实工具 ID + 静态校验/dry-run，去掉假 testReport |
+| B6 经验学习与技能 | PARTIAL | 统一真实工具 ID + 静态校验/dry-run，去掉假 testReport；**P5 经验首批**：ExperienceCandidateProducer/Service 从 COMPLETED 任务历史生成 CANDIDATE 候选（稳定 id、SecretScanner 过滤、写工具逐次审批标注）、ExperienceLifecycle 版本链（approve/disable/edit/rollback/delete）、ExperienceMatcher 仅 ACTIVE 匹配+数字归一+Dice、ExperiencePromptBuilder SYSTEM 约束、Chat matchedExperiences 注入+匹配卡片、LearningSection 候选生成/批准/停用/启用/回滚/编辑/删除 UI 已落地并验证；剩余：Chat 真实 Provider E2E、技能 Mock/分支验证、LearningSection Compose UI 仪器未做 |
 | B7 日报/周报与主动服务 | PARTIAL | 定时入队+本地模板+加密历史完成；**P6 首批：PROACTIVE_SCAN handler+门控（总开关/去重/每日上限+间隔/免打扰+紧急白名单突破）+ 独立渠道通知与「稍后 15 分钟/忽略」反馈 + 启动立即触发已落地并验证**；剩余：其他主动建议类型（冲突/到期/停滞等）、自定义稍后时长、逐条紧急引导未做 |
 | B8 工作台模块化能力 | PARTIAL | 真实队列/记忆/审批/出网计数接入；Capability Provider 示例与脱敏导出待补 |
 | B9 数据生命周期与交付 | PARTIAL | **P9 首批：Release 构建链路（R8+资源收缩、keystore.properties 可选签名）、CI Release 门禁（assembleRelease/lintVitalRelease/16KB/上传 unsigned APK+mapping.txt）、备份导出恢复 E2E（真实加密库 export→preview→未确认/错口令拒绝→confirmed restore RequiresRestart 且主题回切）已完成并验证**；剩余：无真实发布签名、未 AAB/上架、无真机、三 AVD 未全跑 |
 
 > **P1-A（后台可靠性与状态真实性专项，R-01~R-05 + eligibility 真实接线 + handler 盘点）已提交 `3b8f5c6` 并推送，CI Run `51916467495` success**：772 JVM / core:data 49 + app 1 instrumented（NX733J）/ lint 0 error / APK 46,765,089 字节（见 `docs/evidence/P1-A-验证记录.md`）。
 > **P1-B（隐私与数据生命周期专项，R-06/R-09/来源删除级联/审批取消竞态）已随统一提交交付**：791 JVM / core:data 55 + app UI 1 instrumented（NX733J）/ lint 0 error / 16KB gate PASS / APK 46,016,194 字节（见 `docs/evidence/P1-B-验证记录.md`）。
-> **P2–P7 各首批增量已随最终统一提交交付**：854 JVM / core:data 55 + app UI 5 instrumented（`zhuli_api36` 模拟器 API36/16KB，含 DatabaseEncryptionTest 验证 v1→v8）/ lint 0 error / 16KB gate PASS / Debug APK 46,344,021 字节 SHA-256 `DECB1524…EE4A3`（见 `docs/evidence/P3-信息箱真实化首批-验证记录.md`；历史批次快照见 P2-P5/P6 证据）。
-> **P9 Release 链路与备份 E2E 首批已随最终统一提交交付（代码完成 + 自动化验证通过，P9 仍 PARTIAL）**：`:app:assembleRelease` 与 `:app:lintVitalRelease` BUILD SUCCESSFUL；R8 后未签名 Release APK **12,085,719 字节** SHA-256 `F25A…6D86`；check-16kb PASS；mapping.txt **49,359,515 字节**；最终 R8 冒烟（一次性密钥）signed APK **12,093,911 字节** SHA-256 `1434163E…F4791` apksigner v2 通过且 `zhuli_api36` 冷启动 937ms、五页切换后回到对话无致命异常；App instrumented **5/5**（含 BackupRoundTripInstrumentedTest、InboxProjectionInstrumentedTest、InboxUiInstrumentedTest 与 ProactiveScanInstrumentedTest）（见 `docs/evidence/P9-Release与备份验证记录.md`、`docs/release/发布候选说明.md`）。
-> **仍未覆盖（不得写成完成）**：真实 WorkManager 周期触发、系统杀进程恢复、预算耗尽、撤权真机手工矩阵；P1-B 的 WebSearchService 手动逐跳无 MockWebServer 覆盖、WebSearchSettingsCard 自测未接审计、取消后工具调用=0 无确定性测试、删除级联 repository 内异常仍返回部分计数、UNKNOWN 语义等未改项（见 P1-B 证据 §6）；本批未完成项：P2 真实 Provider E2E/Orchestrator 统一/自然语言时间解析/update_calendar_event、P4 embedding version/检索质量评估/批量删除、P5 经验候选生产管理复用；**P3 信息箱首批已完成但仍 PARTIAL**：canonicalKey 仅覆盖日历/快递/取件通知/提醒，OTP/银行/联系人/通话/位置/App 使用等域仍 raw fallback；处理状态取最近一次 BATCH_ANALYZE 任务、未细分排队/运行/暂停；最多加载 200 来源/500 任务、显示前 50 条，无全文检索/分页/多选/批量，整 canonical 一键删除未做；重新处理不清理旧任务/旧候选；最近成功同步/失败原因 UI 未补齐；仅 zhuli_api36 一个 AVD，真机授权同步矩阵与三 AVD 全矩阵未跑（见 `docs/evidence/P3-信息箱真实化首批-验证记录.md` §边界）；**P6 首批已完成但仍 PARTIAL**：仅覆盖"已到时超 60 秒未送达的 PENDING 提醒"主动补发，不扫描日程冲突/到期任务/审批/项目停滞/习惯变化/记忆冲突；免打扰只门控主动补发（用户普通提醒闹钟不受影响）；紧急突破依赖手动填写提醒 ID（UI 不展示提醒 ID，无逐条引导）；WorkManager 周期 60 分钟节奏可能延迟、通知权限未授予静默跳过；稍后固定 15 分钟、无已读/完成反馈（见 `docs/evidence/P6-主动服务与通知反馈-验证记录.md` §边界）；**P9 未完成**：无真实发布 keystore/签名凭据（当前产物 unsigned，冒烟用一次性密钥不是发布密钥）、未生成 AAB、未上架、未在目标真机 NX733J 验收、仅 `zhuli_api36` 一个 AVD（三 AVD 全矩阵未跑）、CI 新增步骤远端结果以最终提交后为准；MEMORY_MAINTENANCE/BACKUP 未实现（若入队保持 PAUSED/HANDLER_NOT_REGISTERED）；分享 sourceKey 幂等（E-8）已由 P3 CaptureKeyFactory 内容哈希修复（JVM+单测），撤权后停止采集真机未验。
+> **P2–P7 各首批增量已随最终统一提交交付**：870 JVM / core:data 55 + app UI 6 instrumented（`zhuli_api36` 模拟器 API36/16KB，含 DatabaseEncryptionTest 验证 v1→v8 与 ExperienceFlowInstrumentedTest）/ lint 0 error / 16KB gate PASS / Debug APK 46,491,477 字节 SHA-256 `9C369440…5579C6`（见 `docs/evidence/P5-经验学习与复用首批-验证记录.md`；历史批次快照见 P2-P5/P3/P6 证据）。
+> **P9 Release 链路与备份 E2E 首批已随最终统一提交交付（代码完成 + 自动化验证通过，P9 仍 PARTIAL）**：`:app:assembleRelease` 与 `:app:lintVitalRelease` BUILD SUCCESSFUL；R8 后未签名 Release APK **12,134,871 字节** SHA-256 `39D95C45…7EE3E`；check-16kb PASS；mapping.txt **50,078,376 字节**；最终 R8 冒烟（一次性密钥）signed APK **12,143,063 字节** SHA-256 `24A42869…094816` apksigner v2 通过且 `zhuli_api36` wipe 后冷启动 3284ms、五页签点击无致命异常；App instrumented **6/6**（含 BackupRoundTripInstrumentedTest、InboxProjectionInstrumentedTest、InboxUiInstrumentedTest、ExperienceFlowInstrumentedTest 与 ProactiveScanInstrumentedTest）（见 `docs/evidence/P9-Release与备份验证记录.md`、`docs/release/发布候选说明.md`）。
+> **仍未覆盖（不得写成完成）**：真实 WorkManager 周期触发、系统杀进程恢复、预算耗尽、撤权真机手工矩阵；P1-B 的 WebSearchService 手动逐跳无 MockWebServer 覆盖、WebSearchSettingsCard 自测未接审计、取消后工具调用=0 无确定性测试、删除级联 repository 内异常仍返回部分计数、UNKNOWN 语义等未改项（见 P1-B 证据 §6）；本批未完成项：P2 真实 Provider E2E/Orchestrator 统一/自然语言时间解析/update_calendar_event、P4 embedding version/检索质量评估/批量删除；**P5 经验首批已完成但仍 PARTIAL**：候选只来自 COMPLETED 任务历史，不学习 Chat 自由对话、不记录参数模式、不做参数占位符模板；Chat 复用仅为提示注入+UI 匹配卡片（非自动执行），匹配为标题/别名启发式（数字归一+子串/Dice，最多 2 条，可能误配/漏配），真实 Provider 下 Chat 注入 E2E 未验；统计仅 use/success/failure、未关联单步结果或用户评分、不自动停用；编辑/回滚为单链、删除删当前及 previous 链；LearningSection Compose UI 仪器未覆盖；技能 Mock 工具结果/分支失败路径验证未做（见 `docs/evidence/P5-经验学习与复用首批-验证记录.md` §边界）；**P3 信息箱首批已完成但仍 PARTIAL**：canonicalKey 仅覆盖日历/快递/取件通知/提醒，OTP/银行/联系人/通话/位置/App 使用等域仍 raw fallback；处理状态取最近一次 BATCH_ANALYZE 任务、未细分排队/运行/暂停；最多加载 200 来源/500 任务、显示前 50 条，无全文检索/分页/多选/批量，整 canonical 一键删除未做；重新处理不清理旧任务/旧候选；最近成功同步/失败原因 UI 未补齐；仅 zhuli_api36 一个 AVD，真机授权同步矩阵与三 AVD 全矩阵未跑（见 `docs/evidence/P3-信息箱真实化首批-验证记录.md` §边界）；**P6 首批已完成但仍 PARTIAL**：仅覆盖"已到时超 60 秒未送达的 PENDING 提醒"主动补发，不扫描日程冲突/到期任务/审批/项目停滞/习惯变化/记忆冲突；免打扰只门控主动补发（用户普通提醒闹钟不受影响）；紧急突破依赖手动填写提醒 ID（UI 不展示提醒 ID，无逐条引导）；WorkManager 周期 60 分钟节奏可能延迟、通知权限未授予静默跳过；稍后固定 15 分钟、无已读/完成反馈（见 `docs/evidence/P6-主动服务与通知反馈-验证记录.md` §边界）；**P9 未完成**：无真实发布 keystore/签名凭据（当前产物 unsigned，冒烟用一次性密钥不是发布密钥）、未生成 AAB、未上架、未在目标真机 NX733J 验收、仅 `zhuli_api36` 一个 AVD（三 AVD 全矩阵未跑）、CI 新增步骤远端结果以最终提交后为准；MEMORY_MAINTENANCE/BACKUP 未实现（若入队保持 PAUSED/HANDLER_NOT_REGISTERED）；分享 sourceKey 幂等（E-8）已由 P3 CaptureKeyFactory 内容哈希修复（JVM+单测），撤权后停止采集真机未验。
 
 ## 骨架边界（明确"有骨架 ≠ 可用"）
 
@@ -170,32 +170,32 @@ GitHub：<https://github.com/asd1548428584-cloud/zhuli-android>（Public，`main
 | 统一构建 | `BUILD SUCCESSFUL`；Debug APK、androidTest APK 均成功 |
 | Debug APK | `1.2.0` (versionCode 5)，**46,016,194 字节**，SHA-256 `DB8CF212…38CE6`（含 P1-B 改动；P1-A `3b8f5c6` APK 为 46,765,089 字节） |
 
-**P2–P7 首批增量门禁（最终统一提交，代码完成 + 自动化验证通过；含 P3 信息箱真实化首批）**
+**P2–P7 首批增量门禁（最终统一提交，代码完成 + 自动化验证通过；含 P3 信息箱真实化、P5 经验学习与复用首批）**
 
 | 门禁 | 结果 |
 |---|---|
-| 全模块 JVM 单元测试 | **854 / 854 通过**（failures 0, errors 0, skipped 0；P3 后干净重建：core:model 98→104 +6、app 369→374 +5） |
+| 全模块 JVM 单元测试 | **870 / 870 通过**（failures 0, errors 0, skipped 0；P5 后干净重建：app 374→390 +16） |
 | Android lint（`:app:lintDebug`） | **0 error**（17 warning + 1 hint，均为既有项，改动文件无新增告警） |
 | core:data connectedDebugAndroidTest | **55 / 55 通过**（`zhuli_api36` 模拟器 / API36 / 16KB page；含 DatabaseEncryptionTest 验证 v1→v8） |
-| app UI instrumented | **5 / 5 通过**（`zhuli_api36` 模拟器：MainNavigationTest + BackupRoundTripInstrumentedTest + InboxProjectionInstrumentedTest + InboxUiInstrumentedTest + ProactiveScanInstrumentedTest） |
+| app UI instrumented | **6 / 6 通过**（`zhuli_api36` 模拟器：MainNavigationTest + BackupRoundTripInstrumentedTest + InboxProjectionInstrumentedTest + InboxUiInstrumentedTest + ExperienceFlowInstrumentedTest + ProactiveScanInstrumentedTest） |
 | 16 KB 静态门禁 | PASS（Debug 与未签名 Release 均 PASS，8 native entries） |
 | 统一构建 | `BUILD SUCCESSFUL`；Debug APK、androidTest APK 均成功 |
-| Debug APK | `1.2.0` (versionCode 5)，**46,344,021 字节**，SHA-256 `DECB15244D26410DE79D5F4F8DF8D7170EA25D96B33796D7A1137AFB943EE4A3`（含本批改动；P1-B APK 为 46,016,194 字节） |
+| Debug APK | `1.2.0` (versionCode 5)，**46,491,477 字节**，SHA-256 `9C369440F9D229C4517D2541CDFDCF7F2CEF14A039A255DD73DC4E0CA85579C6`（含本批改动；P1-B APK 为 46,016,194 字节） |
 
 **P9 Release 链路与备份 E2E 首批门禁（随最终统一提交交付，代码完成 + 自动化验证通过；P9 仍 PARTIAL）**
 
 | 门禁 | 结果 |
 |---|---|
-| `:app:assembleRelease`（R8 + 资源收缩） | BUILD SUCCESSFUL；未签名 Release APK **12,085,719 字节**，SHA-256 `F25A61250A72549AF1BE5034F181494CDEF6D6BCB23F154DB54550B713A06D86` |
+| `:app:assembleRelease`（R8 + 资源收缩） | BUILD SUCCESSFUL；未签名 Release APK **12,134,871 字节**，SHA-256 `39D95C45A0ABAABCDEA3C1EE6C4CFBEB1F240C01812512B80118D7193747EE3E` |
 | `:app:lintVitalRelease` | BUILD SUCCESSFUL |
 | check-16kb / zipalign（未签名 Release APK） | PASS |
-| mapping.txt | **49,359,515 字节**（`app/build/outputs/mapping/release/mapping.txt`，随发布保存） |
-| 冒烟签名（一次性密钥库 + 临时 keystore.properties，测试后删除；非发布密钥） | signed APK **12,093,911 字节** SHA-256 `1434163EDD153DE4B387B6A2352534B0089AF49241143296FFC2AB167D5F4791`，apksigner v2 验证通过 |
-| 模拟器安装冒烟（`zhuli_api36` API36/16KB） | MainActivity 启动（冷启动 937ms），对话/今日/计划/记忆/设置五页切换后回到对话，进程存活、UI 文本正常、logcat 无 FATAL/SQLite/NoSuchMethod/ClassNotFound 等致命异常 |
-| App instrumented（`zhuli_api36`） | **5 / 5 通过**（MainNavigationTest 1 + BackupRoundTripInstrumentedTest 1 + InboxProjectionInstrumentedTest 1 + InboxUiInstrumentedTest 1 + ProactiveScanInstrumentedTest 1：真实加密库 exportSnapshot→previewImport→未确认 restore 拒绝 BACKUP_RESTORE_NOT_CONFIRMED→错口令拒绝 BACKUP_DECRYPT_FAILED→confirmed restore RequiresRestart 且 appearance.theme LIGHT→DARK） |
-| 全模块 JVM（最终统一提交） | 854 / 854 通过 |
+| mapping.txt | **50,078,376 字节**（`app/build/outputs/mapping/release/mapping.txt`，随发布保存） |
+| 冒烟签名（一次性密钥库 + 临时 keystore.properties，测试后删除；非发布密钥） | signed APK **12,143,063 字节** SHA-256 `24A428691C22AD2A9776CB32F595145CA6FB28163883FB0E15DA2B0907094816`，apksigner v2 验证通过 |
+| 模拟器安装冒烟（`zhuli_api36` API36/16KB） | wipe 后 MainActivity 启动（冷启动 3284ms），对话/今日/计划/记忆/设置五页签点击，进程存活、UI 文本正常、logcat 无 FATAL/SQLite/NoSuchMethod/ClassNotFound 等致命异常 |
+| App instrumented（`zhuli_api36`） | **6 / 6 通过**（MainNavigationTest 1 + BackupRoundTripInstrumentedTest 1 + InboxProjectionInstrumentedTest 1 + InboxUiInstrumentedTest 1 + ExperienceFlowInstrumentedTest 1 + ProactiveScanInstrumentedTest 1：真实加密库 exportSnapshot→previewImport→未确认 restore 拒绝 BACKUP_RESTORE_NOT_CONFIRMED→错口令拒绝 BACKUP_DECRYPT_FAILED→confirmed restore RequiresRestart 且 appearance.theme LIGHT→DARK） |
+| 全模块 JVM（最终统一提交，schema v8） | 870 / 870 通过 |
 
-**P9 未完成（不得写成 DONE）**：无真实发布 keystore/签名凭据（当前产物 unsigned，真实市场发布需用户提供密钥与发布凭据）；未生成 AAB、未上架；未在目标真机 Nubia NX733J 验收；仅 `zhuli_api36` 一个 AVD，三 AVD 全矩阵未跑；CI 新增步骤仅本地验证通过，远端结果以最终提交后运行记录为准（上一提交 `fc605f2` CI Run `51936008350` success，最终提交后以新 CI 为准）。
+**P9 未完成（不得写成 DONE）**：无真实发布 keystore/签名凭据（当前产物 unsigned，真实市场发布需用户提供密钥与发布凭据）；未生成 AAB、未上架；未在目标真机 Nubia NX733J 验收；仅 `zhuli_api36` 一个 AVD，三 AVD 全矩阵未跑；CI 新增步骤仅本地验证通过，远端结果以最终提交后运行记录为准（上一提交 `9ab71c9` CI Run `51941629419` success，最终提交后以新 CI 为准）。
 
 **原基线 `d9b5440` 已验证项（历史，仍有效）**
 
@@ -247,8 +247,8 @@ $env:ANDROID_SERIAL = "emulator-5554"
 - **Embedding 向量索引**：当前 Provider（`xing4.1-preview`）不支持 Embedding，检索走关键词降级兜底；语义检索需支持 Embedding 的 Provider（外部凭据）。
 - **后台可靠性（P1-A，已提交 `3b8f5c6` + CI `51916467495` success，代码完成+自动化验证通过）**：R-01~R-05 已落地（772 JVM / NX733J instrumented / lint 0 error，见 `docs/evidence/P1-A-验证记录.md`）；**仍未做**：真实 WorkManager 周期触发、系统杀进程恢复、预算耗尽、撤权真机手工矩阵；MEMORY_MAINTENANCE/BACKUP 未实现（若入队保持 PAUSED/HANDLER_NOT_REGISTERED）；分享 sourceKey 幂等（E-8）已由 P3 CaptureKeyFactory 内容哈希修复（JVM+单测），撤权后停止采集真机未验。
 - **P1-B（隐私与数据生命周期专项，已随统一提交交付，代码完成 + 自动化验证通过）**：R-06 Chat 记忆策略 fail-closed、R-09 PublicDns 连接层公网绑定+逐跳校验、来源删除级联（墓碑→embedding 同步删、候选 REJECTED/SOURCE_GONE）、审批取消 Mutex 串行化（791 JVM / core:data 55 + app UI 1 instrumented NX733J / lint 0 error / 16KB gate PASS / APK 46,016,194 字节，见 `docs/evidence/P1-B-验证记录.md`）；**仍未做**：撤权/删除级联真机手工矩阵、WebSearchService 手动逐跳无 MockWebServer 覆盖（引擎 URL 硬编码）、WebSearchSettingsCard 自测未接审计回调、取消后工具调用=0 无确定性测试（有 Mutex+代码路径+repository 并发测试佐证）、删除级联 repository 内异常仍返回部分计数、UNKNOWN 语义/consume 返回值/只读 FAILED 重领/resolveUnknown UI 未改。
-- **P2–P7 与 P9 首批增量（随最终统一提交交付，代码完成 + 自动化验证通过）**：P2 Chat 写操作审批桥（requestDirectToolCall→PolicyEngine→ApprovalBinder→持久化审批；R2 生成 chat_write_preview/approve/deny 预览卡，批准只对当次参数生效）+ 工具调用可见卡片 + 多轮预算重查与重复调用上限（TOOL_CALL_LOOP_STOPPED）+ riskLevelOf 单一风险源；P3 CaptureKeyFactory 内容哈希幂等键（分享/短信/通知）+ MemoryExtractionAccessPolicy 来源 enabled 检查 + **信息箱真实化首批**（InboxCanonicalKey calendar:event/parcel/pickup/reminder/raw fallback、InboxProjection 真实处理状态与证据计数、搜索/筛选/忽略/恢复/重新处理/逐来源删除，数据库 v8 inboxState）；P4 MemoryInjectionPolicy 默认 5 条/1200 字符限额+敏感二次过滤；P5 WorkflowExecutor branchOnTrue/branchOnFalse 分支跳转汇聚 + WorkflowValidator 拒绝未知/向后/自指分支；P6 PROACTIVE_SCAN handler+ProactiveNotificationGate 门控（总开关→去重→每日上限+间隔→免打扰，紧急白名单突破）+ AndroidProactiveNotifier 独立渠道「稍后 15 分钟/忽略」+ ProactiveActionReceiver 反馈 + 启动立即触发；P7 工具卡/审批卡有效期与过期禁用、ZhuliDesign.Success、SettingsMessage 分色、Today bootBlocked（854 JVM / core:data 55 + app UI 5 on `zhuli_api36` / lint 0 error / 16KB PASS / Debug APK 46,344,021 字节 SHA-256 `DECB1524…EE4A3` / 未签名 Release 12,085,719 字节 SHA-256 `F25A…6D86` / mapping 49,359,515，见 `docs/evidence/P3-信息箱真实化首批-验证记录.md`）；**仍未做**：P2 真实 Provider E2E 与手动审批流、Orchestrator 统一/自然语言时间解析/update_calendar_event；**P3 剩余**：OTP/银行/联系人等未定义业务域 canonicalKey、整 canonical 一键删除、分页/多选/批量、最近同步原因 UI、真机授权同步矩阵；P4 embedding version/检索质量评估/批量删除；P5 经验候选生产/管理/复用；**P6 剩余**：其他主动建议类型、自定义稍后时长、逐条紧急引导、真机矩阵（见 P6 证据 §边界）；P8 OAuth/Health/真实轨迹未做。
-- **P9 Release 链路与备份 E2E 首批（随最终统一提交交付，代码完成 + 自动化验证通过，P9 仍 PARTIAL）**：R8+资源收缩构建、keystore.properties 可选签名（存在则校验四项并签名，缺文件只产出 unsigned）、proguard 规则、CI Release 门禁与产物上传、BackupRoundTripInstrumentedTest 真实加密库 E2E（未确认/错口令拒绝、confirmed restore RequiresRestart 且主题回切）（assembleRelease/lintVitalRelease BUILD SUCCESSFUL；unsigned APK **12,085,719 字节** SHA-256 `F25A…6D86`；mapping.txt **49,359,515 字节**；最终冒烟签名 apksigner v2 通过 signed 12,093,911 字节；App instrumented **5/5** on `zhuli_api36`，见 `docs/evidence/P9-Release与备份验证记录.md`、`docs/release/发布候选说明.md`）；**仍未做**：无真实发布 keystore/签名凭据、未 AAB/上架、无 GitHub Release、未在 NX733J 验收、三 AVD 未全跑、CI 远端结果以最终提交后为准。
+- **P2–P7 与 P9 首批增量（随最终统一提交交付，代码完成 + 自动化验证通过）**：P2 Chat 写操作审批桥（requestDirectToolCall→PolicyEngine→ApprovalBinder→持久化审批；R2 生成 chat_write_preview/approve/deny 预览卡，批准只对当次参数生效）+ 工具调用可见卡片 + 多轮预算重查与重复调用上限（TOOL_CALL_LOOP_STOPPED）+ riskLevelOf 单一风险源；P3 CaptureKeyFactory 内容哈希幂等键（分享/短信/通知）+ MemoryExtractionAccessPolicy 来源 enabled 检查 + **信息箱真实化首批**（InboxCanonicalKey calendar:event/parcel/pickup/reminder/raw fallback、InboxProjection 真实处理状态与证据计数、搜索/筛选/忽略/恢复/重新处理/逐来源删除，数据库 v8 inboxState）；P4 MemoryInjectionPolicy 默认 5 条/1200 字符限额+敏感二次过滤；**P5 经验学习与复用首批**（ExperienceCandidateProducer/Service 从 COMPLETED 任务历史生成 CANDIDATE 候选、稳定 id、SecretScanner 过滤、写工具逐次审批标注；ExperienceLifecycle 版本链 approve/disable/edit/rollback/delete；ExperienceMatcher 仅 ACTIVE 匹配+数字归一+Dice；ExperiencePromptBuilder SYSTEM 约束"仅建议不绕过审批"；Chat matchedExperiences 注入+ChatExperienceMatchesCard；LearningSection 候选生成/批准/停用/启用/回滚/编辑/删除 UI）+ P5 工作流分支（WorkflowExecutor branchOnTrue/branchOnFalse 分支跳转汇聚 + WorkflowValidator 拒绝未知/向后/自指分支）；P6 PROACTIVE_SCAN handler+ProactiveNotificationGate 门控（总开关→去重→每日上限+间隔→免打扰，紧急白名单突破）+ AndroidProactiveNotifier 独立渠道「稍后 15 分钟/忽略」+ ProactiveActionReceiver 反馈 + 启动立即触发；P7 工具卡/审批卡有效期与过期禁用、ZhuliDesign.Success、SettingsMessage 分色、Today bootBlocked（870 JVM / core:data 55 + app UI 6 on `zhuli_api36` / lint 0 error / 16KB PASS / Debug APK 46,491,477 字节 SHA-256 `9C369440…5579C6` / 未签名 Release 12,134,871 字节 SHA-256 `39D95C45…7EE3E` / mapping 50,078,376，见 `docs/evidence/P5-经验学习与复用首批-验证记录.md`）；**仍未做**：P2 真实 Provider E2E 与手动审批流、Orchestrator 统一/自然语言时间解析/update_calendar_event；**P3 剩余**：OTP/银行/联系人等未定义业务域 canonicalKey、整 canonical 一键删除、分页/多选/批量、最近同步原因 UI、真机授权同步矩阵；P4 embedding version/检索质量评估/批量删除；**P5 剩余**：候选仅来自 COMPLETED 任务历史（不学 Chat 自由对话/不记参数模式）、Chat 复用仅提示注入（非自动执行，真实 Provider E2E 未验）、统计未关联单步结果或用户评分、LearningSection Compose UI 仪器未覆盖、技能 Mock/分支验证未做（见 P5 证据 §边界）；**P6 剩余**：其他主动建议类型、自定义稍后时长、逐条紧急引导、真机矩阵（见 P6 证据 §边界）；P8 OAuth/Health/真实轨迹未做。
+- **P9 Release 链路与备份 E2E 首批（随最终统一提交交付，代码完成 + 自动化验证通过，P9 仍 PARTIAL）**：R8+资源收缩构建、keystore.properties 可选签名（存在则校验四项并签名，缺文件只产出 unsigned）、proguard 规则、CI Release 门禁与产物上传、BackupRoundTripInstrumentedTest 真实加密库 E2E（未确认/错口令拒绝、confirmed restore RequiresRestart 且主题回切）（assembleRelease/lintVitalRelease BUILD SUCCESSFUL；unsigned APK **12,134,871 字节** SHA-256 `39D95C45…7EE3E`；mapping.txt **50,078,376 字节**；最终冒烟签名 apksigner v2 通过 signed 12,143,063 字节 SHA-256 `24A42869…094816`；App instrumented **6/6** on `zhuli_api36`，见 `docs/evidence/P9-Release与备份验证记录.md`、`docs/release/发布候选说明.md`）；**仍未做**：无真实发布 keystore/签名凭据、未 AAB/上架、无 GitHub Release、未在 NX733J 验收、三 AVD 未全跑、CI 远端结果以最终提交后为准。
 - **备份恢复端到端（部分）**：加密容器/导出/预览/恢复代码存在；**首批 E2E 已通过**（真实加密库：未确认 restore 拒绝、错口令拒绝、confirmed restore RequiresRestart 且 appearance.theme LIGHT→DARK）；**仍未实测**：损坏文件、旧版本备份、恢复中断回滚、恢复后重建任务与提醒。
 - **非空来源同步**：日历/联系人/通话等读取器已接入 SourceSyncService，但未在设备插入真实数据做非空同步验收；特殊权限逐项开启后采集未验。
 - **DuckDuckGo/Lite、Yahoo、Brave、Mojeek、SearXNG** 在开发网络不可用（超时/403）；解析器有 fixture 测试但未真实可用验证。
@@ -261,5 +261,5 @@ $env:ANDROID_SERIAL = "emulator-5554"
 - 任务追踪：`docs/implementation/目标态任务追踪.md`
 - 验收指标：`docs/implementation/验收指标对照_A1-A43.md`
 - B0 差距快照：`docs/implementation/当前实现差距清单.md`（历史基线 5b499ae，当前状态以追踪表为准）
-- 验证证据：`docs/evidence/P3-信息箱真实化首批-验证记录.md`（P3 信息箱首批，最终统一提交交付）、`docs/evidence/P6-主动服务与通知反馈-验证记录.md`（P6 首批，最终统一提交交付）、`docs/evidence/P9-Release与备份验证记录.md`（P9 Release/备份首批，最终统一提交交付）、`docs/release/发布候选说明.md`（发布候选说明）、`docs/evidence/P2-P5-首批增量-验证记录.md`（P2–P5/P7 历史批次快照）、`P1-B-验证记录.md`、`P1-A-验证记录.md`、`真机验收-验证记录.md`、`A02-模拟器实测-验证记录.md`、`B1..B8-验证记录.md`、`A04/A08/A15/A18/A20/A28/A33/A35/A36/A38/A39/A40/A41/A42-验证记录.md`
+- 验证证据：`docs/evidence/P5-经验学习与复用首批-验证记录.md`（P5 经验首批，最终统一提交交付）、`docs/evidence/P3-信息箱真实化首批-验证记录.md`（P3 信息箱首批，最终统一提交交付）、`docs/evidence/P6-主动服务与通知反馈-验证记录.md`（P6 首批，最终统一提交交付）、`docs/evidence/P9-Release与备份验证记录.md`（P9 Release/备份首批，最终统一提交交付）、`docs/release/发布候选说明.md`（发布候选说明）、`docs/evidence/P2-P5-首批增量-验证记录.md`（P2–P5/P7 历史批次快照）、`P1-B-验证记录.md`、`P1-A-验证记录.md`、`真机验收-验证记录.md`、`A02-模拟器实测-验证记录.md`、`B1..B8-验证记录.md`、`A04/A08/A15/A18/A20/A28/A33/A35/A36/A38/A39/A40/A41/A42-验证记录.md`
 - 历史：`docs/evidence/1.0-验证记录.md`、`1.1-验证记录.md`、`docs/plans/编写进度.md`（编写阶段日志）、`docs/adr/ADR-001..004`

@@ -31,6 +31,10 @@ import com.zhuli.assistant.learning.BriefHistoryEntry
 import com.zhuli.assistant.learning.BriefHistoryStore
 import com.zhuli.assistant.learning.BriefService
 import com.zhuli.assistant.learning.BriefSource
+import com.zhuli.assistant.learning.ExperienceAliasCodec
+import com.zhuli.assistant.learning.ExperienceCandidateService
+import com.zhuli.assistant.learning.ExperienceEvidenceCodec
+import com.zhuli.assistant.learning.ExperienceLifecycle
 import com.zhuli.assistant.learning.LearningInputValidator
 import com.zhuli.assistant.learning.SkillImportParser
 import com.zhuli.assistant.learning.SkillRollbackPolicy
@@ -58,6 +62,15 @@ data class ExperienceUi(
     val confidence: Double,
     val pinned: Boolean,
     val updatedAt: Long,
+    val scope: String = "GLOBAL",
+    val version: Int = 1,
+    val previousVersionId: String? = null,
+    val createdAt: Long = 0L,
+    val lastUsedAt: Long? = null,
+    val aliases: List<String> = emptyList(),
+    val occurrences: Int = 0,
+    val toolIds: List<String> = emptyList(),
+    val requiresPerStepApproval: Boolean = false,
 )
 
 /** 技能卡片投影。 */
@@ -268,7 +281,54 @@ class LearningViewModel(
         }
     }
 
+    /** P5：从已完成 Agent 任务历史生成经验候选（只生成 CANDIDATE，不自动启用）。 */
+    fun generateExperienceCandidates() {
+        val ready = handle ?: return
+        val repo = experienceRepository ?: return
+        if (_uiState.value.busy) return
+        _uiState.update { it.copy(busy = true, message = null) }
+        viewModelScope.launch {
+            val result = runCatching {
+                withContext(Dispatchers.IO) {
+                    ExperienceCandidateService(
+                        taskDao = ready.database.agentTaskDao(),
+                        stepDao = ready.database.agentStepDao(),
+                        experienceRepository = repo,
+                    ).generateFromTaskHistory()
+                }
+            }.getOrNull()
+            if (result == null) {
+                _uiState.update { it.copy(busy = false, message = "生成候选失败：无法读取任务历史", messageIsError = true) }
+                return@launch
+            }
+            container.notifyDataChanged()
+            refreshAll(ready)
+            val message = when {
+                result.matched == 0 -> "未发现重复模式：需要至少 3 个已完成、相同意图与工具顺序的任务。"
+                result.created == 0 && result.refreshed == 0 -> "发现 ${result.matched} 个重复模式，但都已有用户裁决或已是最新候选，未覆盖。"
+                else -> "已生成 ${result.created} 个新候选、刷新 ${result.refreshed} 个候选；需批准后才会用于 Chat 建议。"
+            }
+            _uiState.update { it.copy(busy = false, message = message, messageIsError = false) }
+        }
+    }
+
+    fun approveExperience(id: String) {
+        updateExperienceStatus(id, "已批准启用") { current, now -> ExperienceLifecycle.approve(current, now) }
+    }
+
+    fun enableExperience(id: String) {
+        updateExperienceStatus(id, "已启用") { current, now -> ExperienceLifecycle.approve(current, now) }
+    }
+
     fun disableExperience(id: String) {
+        updateExperienceStatus(id, "已停用") { current, now -> ExperienceLifecycle.disable(current, now) }
+    }
+
+    private fun updateExperienceStatus(
+        id: String,
+        successMessage: String,
+        transition: (LearnedExperienceRecord, Long) -> LearnedExperienceRecord,
+    ) {
         val ready = handle ?: return
         val repo = experienceRepository ?: return
         if (_uiState.value.busy) return
@@ -280,11 +340,134 @@ class LearningViewModel(
                 return@launch
             }
             withContext(Dispatchers.IO) {
-                repo.save(current.copy(status = ExperienceStatus.DISABLED, updatedAt = System.currentTimeMillis()))
+                repo.save(transition(current, System.currentTimeMillis()))
             }
             container.notifyDataChanged()
-            _uiState.update { it.copy(busy = false, message = "已停用") }
             refreshAll(ready)
+            _uiState.update { it.copy(busy = false, message = successMessage, messageIsError = false) }
+        }
+    }
+
+    /** P5：编辑生成新版本；旧版本归档保留，候选编辑后仍为候选，不自动批准。 */
+    fun editExperience(id: String, title: String, content: String) {
+        val ready = handle ?: return
+        val repo = experienceRepository ?: return
+        if (_uiState.value.busy) return
+        _uiState.update { it.copy(busy = true, message = null) }
+        viewModelScope.launch {
+            val current = withContext(Dispatchers.IO) { repo.get(id) }
+            if (current == null) {
+                _uiState.update { it.copy(busy = false, message = "编辑失败：经验不存在", messageIsError = true) }
+                return@launch
+            }
+            val error = LearningInputValidator.validate(title, content, current.kind)
+            if (error != null) {
+                _uiState.update { it.copy(busy = false, message = "编辑失败：$error", messageIsError = true) }
+                return@launch
+            }
+            val now = System.currentTimeMillis()
+            val (archived, next) = ExperienceLifecycle.edit(current, UUID.randomUUID().toString(), title, content, now)
+            withContext(Dispatchers.IO) {
+                repo.save(archived)
+                repo.save(next)
+            }
+            container.notifyDataChanged()
+            refreshAll(ready)
+            _uiState.update {
+                it.copy(
+                    busy = false,
+                    message = "已保存为 v${next.version}；旧 v${current.version} 已归档，可用于回滚。",
+                    messageIsError = false,
+                )
+            }
+        }
+    }
+
+    /** P5：回滚到上一版本内容，生成新的 ACTIVE 版本；写入旧版本不会绕过编辑校验。 */
+    fun rollbackExperience(id: String) {
+        val ready = handle ?: return
+        val repo = experienceRepository ?: return
+        if (_uiState.value.busy) return
+        _uiState.update { it.copy(busy = true, message = null) }
+        viewModelScope.launch {
+            val current = withContext(Dispatchers.IO) { repo.get(id) }
+            if (current == null) {
+                _uiState.update { it.copy(busy = false, message = "回滚失败：经验不存在", messageIsError = true) }
+                return@launch
+            }
+            if (current.status == ExperienceStatus.ARCHIVED) {
+                _uiState.update {
+                    it.copy(
+                        busy = false,
+                        message = "回滚失败：旧归档版本不可直接回滚，请对当前启用/停用版本操作。",
+                        messageIsError = true,
+                    )
+                }
+                return@launch
+            }
+            val previousId = current.previousVersionId
+            if (previousId.isNullOrBlank()) {
+                _uiState.update { it.copy(busy = false, message = "回滚失败：当前版本没有上一版本", messageIsError = true) }
+                return@launch
+            }
+            val previous = withContext(Dispatchers.IO) { repo.get(previousId) }
+            if (previous == null) {
+                _uiState.update { it.copy(busy = false, message = "回滚失败：上一版本不存在", messageIsError = true) }
+                return@launch
+            }
+            val error = LearningInputValidator.validate(previous.title, previous.content, previous.kind)
+            if (error != null) {
+                _uiState.update { it.copy(busy = false, message = "回滚失败：上一版本校验不通过（$error）", messageIsError = true) }
+                return@launch
+            }
+            val now = System.currentTimeMillis()
+            val (archived, next) = ExperienceLifecycle.rollback(current, previous, UUID.randomUUID().toString(), now)
+            withContext(Dispatchers.IO) {
+                repo.save(archived)
+                repo.save(next)
+            }
+            container.notifyDataChanged()
+            refreshAll(ready)
+            _uiState.update {
+                it.copy(
+                    busy = false,
+                    message = "已回滚到 v${previous.version} 的内容并生成 v${next.version}；回滚前版本保留可再次回滚。",
+                    messageIsError = false,
+                )
+            }
+        }
+    }
+
+    /** P5：删除当前经验及其 previousVersionId 历史链；重复模式仍存在时未来可重新生成候选。 */
+    fun deleteExperience(id: String) {
+        val ready = handle ?: return
+        val repo = experienceRepository ?: return
+        if (_uiState.value.busy) return
+        _uiState.update { it.copy(busy = true, message = null) }
+        viewModelScope.launch {
+            var cursor = withContext(Dispatchers.IO) { repo.get(id) }
+            if (cursor == null) {
+                _uiState.update { it.copy(busy = false, message = "删除失败：经验不存在", messageIsError = true) }
+                return@launch
+            }
+            var deleted = 0
+            val visited = HashSet<String>()
+            while (cursor != null && visited.add(cursor.id)) {
+                val current = cursor
+                if (withContext(Dispatchers.IO) { repo.delete(current.id) }) deleted++
+                cursor = current.previousVersionId?.takeIf { it.isNotBlank() }?.let { previousId ->
+                    withContext(Dispatchers.IO) { repo.get(previousId) }
+                }
+            }
+            container.notifyDataChanged()
+            refreshAll(ready)
+            _uiState.update {
+                it.copy(
+                    busy = false,
+                    message = "已删除经验及 $deleted 个历史版本。",
+                    messageIsError = false,
+                )
+            }
         }
     }
 
@@ -547,19 +730,31 @@ class LearningViewModel(
         )
     }
 
-    private fun experienceUi(record: LearnedExperienceRecord): ExperienceUi = ExperienceUi(
-        id = record.id,
-        kind = record.kind,
-        title = record.title,
-        content = record.content,
-        status = record.status,
-        useCount = record.useCount,
-        successCount = record.successCount,
-        failureCount = record.failureCount,
-        confidence = record.confidence,
-        pinned = record.pinned,
-        updatedAt = record.updatedAt,
-    )
+    private fun experienceUi(record: LearnedExperienceRecord): ExperienceUi {
+        val evidence = ExperienceEvidenceCodec.decode(record.sourceEvidenceJson)
+        return ExperienceUi(
+            id = record.id,
+            kind = record.kind,
+            title = record.title,
+            content = record.content,
+            status = record.status,
+            useCount = record.useCount,
+            successCount = record.successCount,
+            failureCount = record.failureCount,
+            confidence = record.confidence,
+            pinned = record.pinned,
+            updatedAt = record.updatedAt,
+            scope = record.scope,
+            version = record.version,
+            previousVersionId = record.previousVersionId,
+            createdAt = record.createdAt,
+            lastUsedAt = record.lastUsedAt,
+            aliases = ExperienceAliasCodec.decode(record.aliasesJson),
+            occurrences = evidence?.occurrences ?: 0,
+            toolIds = evidence?.toolIds.orEmpty(),
+            requiresPerStepApproval = evidence?.requiresPerStepApproval ?: false,
+        )
+    }
 
     private fun proposalUi(record: EvolutionProposalRecord): ProposalUi = ProposalUi(
         id = record.id,

@@ -26,6 +26,8 @@ import com.zhuli.assistant.agent.AgentOutcome
 import com.zhuli.assistant.agent.AgentRuntime
 import com.zhuli.assistant.agent.buildAgentToolRegistry
 import com.zhuli.assistant.core.data.repository.ReminderRepository
+import com.zhuli.assistant.core.data.repository.ExperienceStatus
+import com.zhuli.assistant.core.data.repository.LearnedExperienceRepository
 import com.zhuli.assistant.core.data.repository.BackgroundJobInput
 import com.zhuli.assistant.core.data.repository.BackgroundJobRepository
 import com.zhuli.assistant.core.data.repository.JobType
@@ -50,6 +52,8 @@ import com.zhuli.assistant.core.privacy.egress.EgressRequestOptions
 import com.zhuli.assistant.di.AppContainer
 import com.zhuli.assistant.core.data.repository.MemoryRepository
 import com.zhuli.assistant.memory.MemoryRetrievalService
+import com.zhuli.assistant.learning.ExperienceMatcher
+import com.zhuli.assistant.learning.ExperiencePromptBuilder
 import com.zhuli.assistant.memory.MemoryApiAccessPolicy
 import com.zhuli.assistant.memory.MemoryInjectionPolicy
 import com.zhuli.assistant.websearch.PageReadCodes
@@ -108,6 +112,14 @@ data class ChatToolCallUi(
     val summary: String,
 )
 
+/** P5：本轮 Chat 命中的已批准经验（只显示标题/类型/匹配分；不复用参数、不绕过审批）。 */
+data class ChatMatchedExperienceUi(
+    val id: String,
+    val title: String,
+    val kind: String,
+    val score: Double,
+)
+
 data class ChatUiState(
     val loading: Boolean = true,
     val unavailableReason: String? = null,
@@ -132,6 +144,7 @@ data class ChatUiState(
     val currentConversationId: String? = null,
     val pendingWrite: ChatPendingWriteUi? = null,
     val toolCalls: List<ChatToolCallUi> = emptyList(),
+    val matchedExperiences: List<ChatMatchedExperienceUi> = emptyList(),
 )
 
 /**
@@ -323,6 +336,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                     webError = null,
                     pendingWrite = null,
                     toolCalls = emptyList(),
+                    matchedExperiences = emptyList(),
                 )
             }
             refreshConversationList(ready)
@@ -348,6 +362,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                     webError = null,
                     pendingWrite = null,
                     toolCalls = emptyList(),
+                    matchedExperiences = emptyList(),
                 )
             }
             refreshConversationList(ready)
@@ -432,6 +447,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                             webNotice = null,
                             webError = null,
                             toolCalls = emptyList(),
+                            matchedExperiences = emptyList(),
                             messages = state.messages + listOf(
                                 prep.userMessage.toUi(),
                                 prep.assistantMessage.toUi(),
@@ -572,6 +588,33 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 ),
             )
         }
+        // P5：只检索用户已批准（ACTIVE）的经验/常用指令；作为建议注入上下文，不执行工具、不复用旧参数。
+        val matchedExperiences = withContext(Dispatchers.IO) {
+            runCatching {
+                val repo = LearnedExperienceRepository(ready.database.learnedExperienceDao())
+                val active = repo.list(ExperienceStatus.ACTIVE, limit = 100)
+                val matches = ExperienceMatcher.match(prep.userMessage.content, active)
+                matches.forEach { match -> runCatching { repo.recordUse(match.id) } }
+                matches
+            }.getOrDefault(emptyList())
+        }
+        val experienceContext = if (matchedExperiences.isEmpty()) {
+            emptyList()
+        } else {
+            listOf(ChatMessage(role = ChatRole.SYSTEM, content = ExperiencePromptBuilder.build(matchedExperiences)))
+        }
+        _uiState.update { state ->
+            state.copy(
+                matchedExperiences = matchedExperiences.map { match ->
+                    ChatMatchedExperienceUi(
+                        id = match.id,
+                        title = match.title,
+                        kind = match.kind,
+                        score = match.score,
+                    )
+                },
+            )
+        }
         val egressPurpose = when {
             webContext?.usedSearch == true -> EgressPurpose.WEB_SEARCH
             webContext?.usedPage == true -> EgressPurpose.PAGE_READ
@@ -603,9 +646,10 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         val personaProactiveness = ready.settings.read(PersonaCapabilityProvider.PROACTIVENESS_ID)?.toIntOrNull() ?: 1
         val personaHint =
             "表达风格：语气=$personaTone，详细程度=$personaVerbosity，幽默程度=$personaHumor/3，主动程度=$personaProactiveness/3。保持事实准确、不夸大；安全审批与隐私策略不受人格影响。"
-        val conversationMessages = (listOf(ChatMessage(ChatRole.SYSTEM, personaHint)) + memoryContext + listOfNotNull(
-            webContext?.systemText?.let { ChatMessage(ChatRole.SYSTEM, it) },
-        ) + prep.history).toMutableList()
+        val conversationMessages = (listOf(ChatMessage(ChatRole.SYSTEM, personaHint)) + memoryContext +
+            experienceContext + listOfNotNull(
+                webContext?.systemText?.let { ChatMessage(ChatRole.SYSTEM, it) },
+            ) + prep.history).toMutableList()
         var accumulated = ""
         var usage: ChatUsage? = null
         var errorKind: ProviderErrorKind? = null
@@ -878,6 +922,19 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                     "provider" to prep.config.id,
                 ),
             )
+            // P5：只对本轮实际命中的已批准经验累计结果；取消不计成功/失败，避免误报效果。
+            if (matchedExperiences.isNotEmpty() && finalStatus != StoredMessageStatus.CANCELLED) {
+                val experienceRepo = LearnedExperienceRepository(ready.database.learnedExperienceDao())
+                for (match in matchedExperiences) {
+                    runCatching {
+                        if (finalStatus == StoredMessageStatus.COMPLETE) {
+                            experienceRepo.recordSuccess(match.id)
+                        } else {
+                            experienceRepo.recordFailure(match.id)
+                        }
+                    }
+                }
+            }
         }
         updateMessageUi(prep.assistantMessage.id, accumulated, finalStatus, finalErrorCode)
         if (finalStatus == StoredMessageStatus.COMPLETE) {
@@ -1184,5 +1241,6 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                     "- ${it.subjectName ?: "用户"} | ${it.predicate}: ${it.value.take(300)}" +
                         "（类型 ${it.memoryType}，置信度 ${"%.2f".format(it.confidence)}）"
                 }
+
     }
 }

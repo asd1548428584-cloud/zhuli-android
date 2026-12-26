@@ -30,12 +30,16 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.zhuli.assistant.ZhuliApplication
 import com.zhuli.assistant.core.data.repository.ExperienceKind
+import com.zhuli.assistant.core.data.repository.ExperienceStatus
 import com.zhuli.assistant.learning.BriefHistoryEntry
 import com.zhuli.assistant.ui.ExperienceUi
 import com.zhuli.assistant.ui.LearningUiState
 import com.zhuli.assistant.ui.LearningViewModel
 import com.zhuli.assistant.ui.ProposalUi
 import com.zhuli.assistant.ui.SkillUi
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * A9/A10 学习接入区（自包含容器获取；供设置页插入）。
@@ -152,35 +156,27 @@ private fun BriefCard(vm: LearningViewModel, state: LearningUiState) {
 private fun ExperienceCard(vm: LearningViewModel, state: LearningUiState) {
     Text("经验与常用指令", style = MaterialTheme.typography.titleSmall)
     Spacer(Modifier.height(4.dp))
+    Text(
+        "从已完成任务历史学习：同一意图+工具顺序至少出现 3 次才会形成候选；不记录工具参数原文、不学习含秘密的目标。候选未批准前不会用于 Chat。",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Spacer(Modifier.height(4.dp))
+    Button(
+        onClick = vm::generateExperienceCandidates,
+        enabled = !state.busy,
+        modifier = Modifier.testTag("learning_experience_generate"),
+    ) {
+        Text(if (state.busy) "处理中…" else "从任务历史生成经验候选")
+    }
+    Spacer(Modifier.height(6.dp))
     if (state.experiences.isEmpty()) {
         Text("暂无经验或常用指令。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     Column(Modifier.testTag("learning_experience_list")) {
         state.experiences.forEach { experience ->
-        Card(modifier = Modifier.fillMaxWidth().testTag("learning_experience_${experience.id}")) {
-            Column(modifier = Modifier.padding(12.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(experience.title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                    Text(
-                        "${experience.kind} · ${experience.status}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Text(experience.content, style = MaterialTheme.typography.bodyMedium)
-                Text(
-                    "使用 ${experience.useCount} · 成功 ${experience.successCount} · 失败 ${experience.failureCount} · 置信度 ${experience.confidence}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (experience.status == "ACTIVE") {
-                    TextButton(onClick = { vm.disableExperience(experience.id) }) {
-                        Text("停用")
-                    }
-                }
-            }
+            ExperienceItemCard(vm, experience, state.busy)
         }
-    }
     }
     Spacer(Modifier.height(8.dp))
     var title by remember { mutableStateOf("") }
@@ -223,6 +219,163 @@ private fun ExperienceCard(vm: LearningViewModel, state: LearningUiState) {
         Text("新增")
     }
     Spacer(Modifier.height(12.dp))
+}
+
+@Composable
+private fun ExperienceItemCard(vm: LearningViewModel, experience: ExperienceUi, busy: Boolean) {
+    var editing by remember(experience.id, experience.version) { mutableStateOf(false) }
+    var title by remember(experience.id, experience.version) { mutableStateOf(experience.title) }
+    var content by remember(experience.id, experience.version) { mutableStateOf(experience.content) }
+    var confirmDelete by remember(experience.id, experience.version) { mutableStateOf(false) }
+    val timeFormatter = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
+    val resultTotal = experience.successCount + experience.failureCount
+    val successRate = if (resultTotal == 0) {
+        "暂无结果样本"
+    } else {
+        String.format(Locale.US, "%d/%d (%.0f%%)", experience.successCount, resultTotal, 100.0 * experience.successCount / resultTotal)
+    }
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 8.dp)
+            .testTag("learning_experience_${experience.id}"),
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(experience.title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                Text(
+                    "${experienceKindLabel(experience.kind)} · ${experienceStatusLabel(experience.status)} · v${experience.version}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (editing) {
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text("标题") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("learning_experience_edit_title_${experience.id}"),
+                )
+                OutlinedTextField(
+                    value = content,
+                    onValueChange = { content = it },
+                    label = { Text("内容/指令") },
+                    modifier = Modifier.fillMaxWidth().testTag("learning_experience_edit_content_${experience.id}"),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            vm.editExperience(experience.id, title, content)
+                            editing = false
+                        },
+                        enabled = !busy,
+                        modifier = Modifier.testTag("learning_experience_edit_save_${experience.id}"),
+                    ) { Text("保存新版本") }
+                    TextButton(onClick = { editing = false }) { Text("取消") }
+                }
+            } else {
+                Text(experience.content, style = MaterialTheme.typography.bodyMedium)
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    "样本 ${experience.occurrences} · 使用 ${experience.useCount} · 成功率 $successRate · 置信度 " +
+                        String.format(Locale.US, "%.2f", experience.confidence),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    "范围 ${experience.scope} · 最近使用 ${experience.lastUsedAt?.let { timeFormatter.format(Date(it)) } ?: "—"} · " +
+                        "版本 v${experience.version} / 上一版 ${experience.previousVersionId?.take(8) ?: "—"}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    "触发：${experience.aliases.joinToString(" / ").ifEmpty { experience.title }}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    "工具模板：${experience.toolIds.joinToString(" → ").ifEmpty { "（未记录）" }} · 风险：" +
+                        if (experience.requiresPerStepApproval) "含写工具，逐次审批" else "只读/未记录写工具",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (experience.requiresPerStepApproval) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (confirmDelete) {
+                    Text(
+                        "确认删除该经验及其历史版本？删除后若历史重复模式仍存在，未来可重新生成候选。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = {
+                                vm.deleteExperience(experience.id)
+                                confirmDelete = false
+                            },
+                            modifier = Modifier.testTag("learning_experience_delete_confirm_${experience.id}"),
+                        ) { Text("确认删除") }
+                        TextButton(onClick = { confirmDelete = false }) { Text("取消") }
+                    }
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        when (experience.status) {
+                            ExperienceStatus.CANDIDATE -> Button(
+                                onClick = { vm.approveExperience(experience.id) },
+                                modifier = Modifier.testTag("learning_experience_approve_${experience.id}"),
+                            ) { Text("批准启用") }
+
+                            ExperienceStatus.ACTIVE -> TextButton(
+                                onClick = { vm.disableExperience(experience.id) },
+                                modifier = Modifier.testTag("learning_experience_disable_${experience.id}"),
+                            ) { Text("停用") }
+
+                            ExperienceStatus.DISABLED -> TextButton(
+                                onClick = { vm.enableExperience(experience.id) },
+                                modifier = Modifier.testTag("learning_experience_enable_${experience.id}"),
+                            ) { Text("启用") }
+                        }
+                        if (experience.previousVersionId != null &&
+                            (experience.status == ExperienceStatus.ACTIVE || experience.status == ExperienceStatus.DISABLED)
+                        ) {
+                            TextButton(
+                                onClick = { vm.rollbackExperience(experience.id) },
+                                modifier = Modifier.testTag("learning_experience_rollback_${experience.id}"),
+                            ) { Text("回滚上一版") }
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TextButton(
+                            onClick = {
+                                title = experience.title
+                                content = experience.content
+                                editing = true
+                            },
+                            modifier = Modifier.testTag("learning_experience_edit_${experience.id}"),
+                        ) { Text("编辑") }
+                        TextButton(
+                            onClick = { confirmDelete = true },
+                            modifier = Modifier.testTag("learning_experience_delete_${experience.id}"),
+                        ) { Text("删除") }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun experienceKindLabel(kind: String): String = when (kind) {
+    ExperienceKind.INSTRUCTION -> "常用指令"
+    ExperienceKind.EXPERIENCE -> "经验"
+    else -> kind
+}
+
+private fun experienceStatusLabel(status: String): String = when (status) {
+    ExperienceStatus.CANDIDATE -> "候选"
+    ExperienceStatus.ACTIVE -> "已启用"
+    ExperienceStatus.DISABLED -> "已停用"
+    ExperienceStatus.ARCHIVED -> "已归档"
+    else -> status
 }
 
 @Composable
