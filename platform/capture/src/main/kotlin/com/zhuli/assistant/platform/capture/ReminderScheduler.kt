@@ -78,6 +78,10 @@ class ReminderScheduler(private val context: Context) {
 
     private fun pendingIntent(reminderId: Long, intent: Intent): PendingIntent {
         val requestCode = reminderId.toInt()
+        // D3 修复：显式指定接收器组件。仅设置 action 的隐式广播在 Android 8+ 受后台执行限制，
+        // 闹钟触发时不会投递到清单声明、exported=false 的 ReminderReceiver（实测 broadcasts rc=0/sz=0），
+        // 导致提醒不弹通知、不回写 FIRED。改为显式组件后保证投递。
+        intent.setClass(context, ReminderReceiver::class.java)
         return PendingIntent.getBroadcast(
             context,
             requestCode,

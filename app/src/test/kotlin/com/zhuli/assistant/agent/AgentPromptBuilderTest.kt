@@ -49,4 +49,17 @@ class AgentPromptBuilderTest {
         assertThat(message).contains("只输出一个 JSON 对象")
         assertThat(message).contains("不要输出任何解释文字")
     }
+
+    @Test
+    fun systemMessageInjectsCurrentTimeBasis() {
+        val zone = java.time.ZoneId.of("Asia/Shanghai")
+        val now = java.time.ZonedDateTime.of(2026, 12, 26, 13, 44, 0, 0, zone).toInstant().toEpochMilli()
+        val message = AgentPromptBuilder.buildSystemMessage("目录", now, zone)
+        assertThat(message).contains("当前时间基准")
+        assertThat(message).contains("2026-12-26 13:44")
+        assertThat(message).contains("Unix 秒=${now / 1000}")
+        assertThat(message).contains("Asia/Shanghai")
+        // 不得包含 13-19 位连续数字（会被 SecretScanner 误判银行卡而阻断出网）
+        assertThat(message).doesNotContain(now.toString())
+    }
 }

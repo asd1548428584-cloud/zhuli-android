@@ -34,3 +34,5 @@ secrets/
 user-data/
 screenshots/
 adb-dumps/
+# 真机验收截图可能含真实短信/通知/号码等个人信息，禁止提交
+docs/evidence/screenshots*/

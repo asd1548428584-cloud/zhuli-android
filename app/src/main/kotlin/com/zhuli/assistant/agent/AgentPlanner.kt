@@ -25,7 +25,11 @@ import com.zhuli.assistant.core.model.secret.SecretStoreOutcome
 import com.zhuli.assistant.core.privacy.egress.EgressConsent
 import com.zhuli.assistant.core.privacy.egress.EgressPurpose
 import com.zhuli.assistant.core.privacy.egress.EgressRequestOptions
+import java.time.Instant
 import java.time.ZoneId
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import java.util.UUID
 
 sealed interface PlanOutcome {
@@ -76,7 +80,7 @@ class AgentPlanner(
             modelId = config.modelId,
             baseUrl = config.baseUrl,
             messages = listOf(
-                ChatMessage(ChatRole.SYSTEM, AgentPromptBuilder.buildSystemMessage(toolCatalogText())),
+                ChatMessage(ChatRole.SYSTEM, AgentPromptBuilder.buildSystemMessage(toolCatalogText(), clock(), ZoneId.systemDefault())),
                 ChatMessage(ChatRole.USER, cleanGoal),
             ),
             temperature = 0.2,
@@ -191,10 +195,25 @@ class AgentPlanner(
 
 /** Planner system prompt：工具清单 + 输出 JSON 结构 + 硬约束（不得编造工具/改预算/权限）。 */
 object AgentPromptBuilder {
-    fun buildSystemMessage(toolCatalog: String): String = buildString {
+    private val TIME_FORMAT: DateTimeFormatter =
+        DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm EEEE", Locale.SIMPLIFIED_CHINESE)
+
+    fun formatNow(nowMillis: Long, zone: ZoneId): String =
+        TIME_FORMAT.format(ZonedDateTime.ofInstant(Instant.ofEpochMilli(nowMillis), zone))
+
+    fun buildSystemMessage(
+        toolCatalog: String,
+        nowMillis: Long = System.currentTimeMillis(),
+        zone: ZoneId = ZoneId.systemDefault(),
+    ): String = buildString {
         append("你是 zhuli 的任务规划器。只输出一个 JSON 对象，不要输出任何解释文字或 markdown 之外的内容。\n\n")
         append("可用工具（只能从中选择，不得编造其他工具）：\n")
         append(toolCatalog)
+        append("\n当前时间基准：")
+        append(formatNow(nowMillis, zone))
+        append("（时区 ").append(zone.id).append("，Unix 秒=").append(nowMillis / 1000).append("；毫秒=Unix 秒×1000）。\n")
+        append("计算“今天/明天/本周/下午三点/几分钟后”等相对时间时，必须以上述当前时间为基准换算为绝对时间，")
+        append("再换算为 epoch 毫秒（Unix 秒×1000）数字字符串；绝不能把时间算到过去或凭空假设年份/日期。\n\n")
         append(
             "\n输出格式（严格 JSON；args 中所有值必须是字符串）：\n" +
                 "{\"summary\":\"一句话计划概要\",\"steps\":[{\"toolId\":\"工具id\",\"args\":{\"参数名\":\"值\"},\"reason\":\"选择理由\"}]}\n\n",

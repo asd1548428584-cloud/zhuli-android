@@ -79,14 +79,14 @@ fun MemoryScreen(
 
         if (state.searchResults.isNotEmpty()) {
             item { SectionHeader(title = "检索结果", subtitle = "共 ${state.searchResults.size} 条") }
-            items(state.searchResults, key = { it.memoryId }) { result ->
+            items(state.searchResults, key = { "search_${it.memoryId}" }) { result ->
                 SearchResultCard(result)
             }
         }
 
         if (state.candidates.isNotEmpty()) {
             item { SectionHeader(title = "待确认候选", subtitle = "共 ${state.candidates.size} 条") }
-            items(state.candidates, key = { it.id }) { candidate ->
+            items(state.candidates, key = { "candidate_${it.id}" }) { candidate ->
                 CandidateCard(
                     candidate = candidate,
                     busy = state.busy,
@@ -104,7 +104,7 @@ fun MemoryScreen(
                 )
             }
         }
-        items(state.facts.take(50), key = { it.id }) { fact ->
+        items(state.facts.take(50), key = { "fact_${it.id}" }) { fact ->
             FactCard(
                 fact = fact,
                 editingValue = editing[fact.id].orEmpty(),

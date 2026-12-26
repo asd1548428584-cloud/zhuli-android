@@ -29,6 +29,7 @@ import com.zhuli.assistant.ui.screens.TodayScreen
 import com.zhuli.assistant.ui.screens.WorkbenchScreen
 import com.zhuli.assistant.ui.AgentUiState
 import com.zhuli.assistant.source.InstalledAppInfo
+import com.zhuli.assistant.BuildConfig
 
 enum class MainTab(val label: String, val glyph: String) {
     CHAT("对话", "聊"),
@@ -92,7 +93,7 @@ fun ZhuliApp(
                     Column {
                         Text("zhuli", style = MaterialTheme.typography.titleLarge)
                         Text(
-                            "1.1 · 本地优先的个人助手",
+                            "${BuildConfig.VERSION_NAME} · 本地优先的个人助手",
                             style = MaterialTheme.typography.labelSmall,
                         )
                     }

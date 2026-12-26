@@ -24,6 +24,7 @@ import com.zhuli.assistant.core.model.diagnostics.DiagnosticSeverity
 import com.zhuli.assistant.core.model.diagnostics.DiagnosticTokens
 import com.zhuli.assistant.core.model.policy.DataClass
 import com.zhuli.assistant.core.model.secret.SecretStoreOutcome
+import com.zhuli.assistant.core.privacy.SecretScanner
 import com.zhuli.assistant.core.privacy.egress.EgressConsent
 import com.zhuli.assistant.core.privacy.egress.EgressPurpose
 import com.zhuli.assistant.core.privacy.egress.EgressRequestOptions
@@ -72,7 +73,7 @@ object BriefPromptBuilder {
         val header = if (kind == BriefKind.WEEKLY) "本周简报统计（本地收集）" else "今日简报统计（本地收集）"
         return buildString {
             append(header).append('\n')
-            append("时间：").append(data.nowMillis).append(" ms\n")
+            append("时间：").append(data.nowMillis / 1000).append("（Unix 秒）\n")
             append("有效来源：").append(data.source.totalActive).append(" 条")
             if (data.source.byType.isNotEmpty()) {
                 append("（").append(data.source.byType.entries.joinToString("、") { "${it.key} ${it.value}" }).append("）")
@@ -210,8 +211,11 @@ class BriefAiService(
             return fallback(kind, localText, now, budgetCode)
         }
 
-        val samples = allowedMemorySamples(localData)
-        val promptData = localData.copy(memoryFactSamples = samples)
+        val samples = allowedMemorySamples(localData).filter { !SecretScanner.containsSecret(it) }
+        // D4：来源标题可能含短信正文（验证码/卡号等），会被 EgressGateway 硬红线判定为秘密而整次阻断。
+        // 这里先剔除会被判敏感的标题/样本，既避免 AI 简报被无谓阻断，也避免把敏感正文发给云端。
+        val safeTitles = localData.recentSourceTitles.filter { !SecretScanner.containsSecret(it) }
+        val promptData = localData.copy(memoryFactSamples = samples, recentSourceTitles = safeTitles)
         val request = ChatRequest(
             requestId = UUID.randomUUID().toString(),
             providerId = config.id,
