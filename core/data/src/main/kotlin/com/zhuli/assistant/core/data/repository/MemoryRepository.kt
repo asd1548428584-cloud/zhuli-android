@@ -14,8 +14,10 @@ import com.zhuli.assistant.core.data.db.MemoryRelationDao
 import com.zhuli.assistant.core.data.db.MemoryRelationEntity
 import com.zhuli.assistant.core.data.db.MemoryRevisionDao
 import com.zhuli.assistant.core.data.db.MemoryRevisionEntity
+import com.zhuli.assistant.core.memory.FactEvidence
 import com.zhuli.assistant.core.memory.MemoryCandidate
 import com.zhuli.assistant.core.memory.MemoryEntity
+import com.zhuli.assistant.core.memory.MemoryEvidenceCascadePolicy
 import com.zhuli.assistant.core.memory.MemoryEvidenceRef
 import com.zhuli.assistant.core.memory.MemoryFact
 import com.zhuli.assistant.core.memory.MemoryRelation
@@ -109,6 +111,35 @@ class MemoryRepository(
         factDao.tombstone(id, clock(), reason, clock()) > 0
     } catch (_: Exception) {
         false
+    }
+
+    /**
+     * A20：来源失效级联。当 [goneSourceIds] 中的来源已失效时，对活跃事实判定：
+     * 若某事实的证据来源非空且全部落在 [goneSourceIds] 内，且其依据非用户本人
+     * （USER_EXPLICIT/USER_CONFIRMED/USER_CORRECTION），则打墓碑（软删除，保留修订链）。
+     *
+     * @return 本次成功墓碑的事实数量；出现异常时返回已处理数量。
+     */
+    suspend fun tombstoneFactsWithGoneEvidence(goneSourceIds: Set<String>): Int {
+        if (goneSourceIds.isEmpty()) return 0
+        var tombstoned = 0
+        return try {
+            val facts = getFacts(includeInactive = false, limit = 5000)
+            val factEvidences = facts.map { fact ->
+                FactEvidence(
+                    factId = fact.id,
+                    basis = fact.basis,
+                    evidenceSourceIds = evidenceFor(fact.id).map { it.sourceId }.toSet(),
+                )
+            }
+            val toTombstone = MemoryEvidenceCascadePolicy.selectFactsToTombstone(factEvidences, goneSourceIds)
+            for (id in toTombstone) {
+                if (tombstone(id, "SOURCE_GONE")) tombstoned++
+            }
+            tombstoned
+        } catch (_: Exception) {
+            tombstoned
+        }
     }
 
     /** 物理删除事实及其证据/修订/向量索引（墓碑之后的真正清理，需用户二次确认）。 */
