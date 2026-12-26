@@ -96,6 +96,19 @@ fun WorkbenchScreen(
 
             else -> {
                 item {
+                    AgentWorkbenchSection(
+                        state = agentState,
+                        onGoalChange = onGoalChange,
+                        onPlan = onPlan,
+                        onExecute = onExecute,
+                        onApprove = onApprove,
+                        onDeny = onDeny,
+                        onCancel = onCancel,
+                        onRefresh = onRefresh,
+                        onClearMessage = onClearMessage,
+                    )
+                }
+                item {
                     InfoCard(
                         title = "本地数据库",
                         modifier = Modifier.testTag("workbench_db_status"),
@@ -111,19 +124,6 @@ fun WorkbenchScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                }
-                item {
-                    AgentWorkbenchSection(
-                        state = agentState,
-                        onGoalChange = onGoalChange,
-                        onPlan = onPlan,
-                        onExecute = onExecute,
-                        onApprove = onApprove,
-                        onDeny = onDeny,
-                        onCancel = onCancel,
-                        onRefresh = onRefresh,
-                        onClearMessage = onClearMessage,
-                    )
                 }
                 item { ProbeCard(state, onWriteProbe) }
                 item { UsageCard(state.usage) }
