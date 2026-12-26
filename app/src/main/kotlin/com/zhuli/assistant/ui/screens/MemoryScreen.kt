@@ -78,14 +78,14 @@ fun MemoryScreen(
         item { MemoryActionsRow(state, onExtractLatest, onRebuildEmbeddings) }
 
         if (state.searchResults.isNotEmpty()) {
-            item { SectionTitle("检索结果（${state.searchResults.size}）") }
+            item { SectionHeader(title = "检索结果", subtitle = "共 ${state.searchResults.size} 条") }
             items(state.searchResults, key = { it.memoryId }) { result ->
                 SearchResultCard(result)
             }
         }
 
         if (state.candidates.isNotEmpty()) {
-            item { SectionTitle("待确认候选（${state.candidates.size}）") }
+            item { SectionHeader(title = "待确认候选", subtitle = "共 ${state.candidates.size} 条") }
             items(state.candidates, key = { it.id }) { candidate ->
                 CandidateCard(
                     candidate = candidate,
