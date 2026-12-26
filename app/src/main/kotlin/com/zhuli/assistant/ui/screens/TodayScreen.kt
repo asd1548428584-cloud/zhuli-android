@@ -14,6 +14,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.zhuli.assistant.core.model.inbox.InboxChannel
 import com.zhuli.assistant.ui.AppUiState
@@ -34,13 +35,24 @@ fun TodayScreen(state: AppUiState, modifier: Modifier = Modifier) {
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item { SectionHeader(title = "今日概览") }
-        item { TodayUsageCard(state) }
-        item { TodayHealthCard(state) }
-        item { TodayRemindersCard(state) }
-        item { TodayInboxCard(state) }
-        item { TodayParcelsCard(state) }
-        item { TodayQueueCard(state) }
+        if (state.booting) {
+            item {
+                Text(
+                    text = "加载中…",
+                    modifier = Modifier.fillMaxWidth(),
+                    textAlign = TextAlign.Center,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        } else {
+            item { SectionHeader(title = "今日概览") }
+            item { TodayUsageCard(state) }
+            item { TodayHealthCard(state) }
+            item { TodayRemindersCard(state) }
+            item { TodayInboxCard(state) }
+            item { TodayParcelsCard(state) }
+            item { TodayQueueCard(state) }
+        }
     }
 }
 
