@@ -186,4 +186,7 @@ interface MemoryEmbeddingDao {
 
     @Query("DELETE FROM memory_embedding WHERE space = :space")
     suspend fun deleteBySpace(space: String): Int
+
+    @Query("SELECT DISTINCT space FROM memory_embedding ORDER BY space ASC")
+    suspend fun distinctSpaces(): List<String>
 }

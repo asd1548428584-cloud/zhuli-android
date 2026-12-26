@@ -173,6 +173,7 @@ class MemoryViewModel(private val container: AppContainer) : ViewModel() {
                         embeddingClient = embeddingClient,
                         providerRepository = ready.providers,
                         diagnostics = ready.diagnostics,
+                        settings = ready.settings,
                     )
                     refreshAll(ready)
                     _uiState.update { it.copy(loading = false) }

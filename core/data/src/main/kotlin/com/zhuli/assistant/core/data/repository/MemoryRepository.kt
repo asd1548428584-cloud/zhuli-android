@@ -269,6 +269,13 @@ class MemoryRepository(
         emptyList()
     }
 
+    /** P4：已存向量空间列表（只返回 space key，不返回向量）。 */
+    suspend fun embeddingSpaces(): List<String> = try {
+        embeddingDao.distinctSpaces()
+    } catch (_: Exception) {
+        emptyList()
+    }
+
     suspend fun getEmbeddingsFor(memoryId: String): List<Embedding> = try {
         embeddingDao.forMemory(memoryId).map { it.toDomain() }
     } catch (_: Exception) {

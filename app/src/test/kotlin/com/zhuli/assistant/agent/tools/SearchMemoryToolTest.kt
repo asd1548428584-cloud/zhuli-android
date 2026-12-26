@@ -157,4 +157,5 @@ private object NoopEmbeddingDao : MemoryEmbeddingDao {
     override suspend fun forMemory(memoryId: String) = emptyList<Nothing>()
     override suspend fun deleteForMemory(memoryId: String) = 0
     override suspend fun deleteBySpace(space: String) = 0
+    override suspend fun distinctSpaces() = emptyList<String>()
 }

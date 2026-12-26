@@ -215,6 +215,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                         embeddingClient = embeddingClient,
                         providerRepository = ready.providers,
                         diagnostics = ready.diagnostics,
+                        settings = ready.settings,
                     )
                     toolRegistry = runCatching {
                         buildAgentToolRegistry(

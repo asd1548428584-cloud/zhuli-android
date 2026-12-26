@@ -1,12 +1,14 @@
 package com.zhuli.assistant.memory
 
+import com.zhuli.assistant.capability.AiCapabilityProvider
 import com.zhuli.assistant.core.ai.EmbeddingClient
 import com.zhuli.assistant.core.ai.EmbeddingRequest
+import com.zhuli.assistant.core.ai.EmbeddingSpaceSelection
 import com.zhuli.assistant.core.ai.cosineSimilarity
-import com.zhuli.assistant.core.ai.embeddingSpaceKey
 import com.zhuli.assistant.core.data.repository.DiagnosticRepository
 import com.zhuli.assistant.core.data.repository.MemoryRepository
 import com.zhuli.assistant.core.data.repository.ProviderRepository
+import com.zhuli.assistant.core.data.repository.SettingsRepository
 import com.zhuli.assistant.core.memory.MemoryDeduplicator
 import com.zhuli.assistant.core.memory.MemoryFact
 import com.zhuli.assistant.core.memory.MemoryRanker
@@ -32,6 +34,7 @@ class MemoryRetrievalService(
     private val embeddingClient: EmbeddingClient?,
     private val providerRepository: ProviderRepository,
     private val diagnostics: DiagnosticRepository,
+    private val settings: SettingsRepository? = null,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     /** 一条检索结果（不含正文整段；证据只带截断摘要）。 */
@@ -99,7 +102,11 @@ class MemoryRetrievalService(
         }
         if (apiKey.isNullOrBlank()) return null
 
-        val space = currentSpace(active) ?: return null
+        // P4：语义查询必须使用配置中的 embedding 模型（未配置则退回 active 聊天模型），
+        // 且只在同一 provider+model 的空间中比较；不再取“首个带向量事实的任意空间”。
+        val embeddingModelId = settings?.read(AiCapabilityProvider.EMBEDDING_MODEL_ID)
+            ?.trim()?.takeIf { it.isNotEmpty() } ?: config.modelId
+        val space = selectCurrentSpace(active, config.id, embeddingModelId) ?: return null
         val embeddings = memoryRepository.getEmbeddings(space)
         if (embeddings.isEmpty()) return null
         val byMemoryId = embeddings.associateBy { it.memoryId }
@@ -109,7 +116,7 @@ class MemoryRetrievalService(
                 EmbeddingRequest(
                     requestId = UUID.randomUUID().toString(),
                     providerId = config.id,
-                    modelId = config.modelId,
+                    modelId = embeddingModelId,
                     baseUrl = config.baseUrl,
                     inputs = listOf(queryText),
                     timeoutMillis = 60_000,
@@ -145,13 +152,20 @@ class MemoryRetrievalService(
         }
     }
 
-    /** 当前向量空间：从已有事实的向量反推（首个带向量的 ACTIVE 事实）。 */
-    private suspend fun currentSpace(active: List<MemoryFact>): String? {
-        for (fact in active) {
-            val embeddings = memoryRepository.getEmbeddingsFor(fact.id)
-            if (embeddings.isNotEmpty()) return embeddings.first().space
+    /**
+     * P4：确定性选择当前模型的向量空间。
+     *
+     * 先按 space 统计“属于 ACTIVE 事实的向量数”，再用纯函数按 providerId/modelId 过滤，
+     * 只从当前模型空间选择；旧模型/旧 provider 的向量不会混算（结果为空则降级关键词检索）。
+     */
+    private suspend fun selectCurrentSpace(active: List<MemoryFact>, providerId: String, modelId: String): String? {
+        val activeIds = active.mapTo(HashSet()) { it.id }
+        val support = LinkedHashMap<String, Int>()
+        for (space in memoryRepository.embeddingSpaces()) {
+            val count = memoryRepository.getEmbeddings(space).count { it.memoryId in activeIds }
+            if (count > 0) support[space] = count
         }
-        return null
+        return EmbeddingSpaceSelection.select(support, providerId, modelId)
     }
 
     companion object {
