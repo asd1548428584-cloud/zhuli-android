@@ -1,4 +1,4 @@
-# zhuli · 独立原生 Android 工程（P1-A 已提交 `3b8f5c6`；P1-B 代码完成待提交；原基线 1.2.0 · `d9b5440`）
+# zhuli · 独立原生 Android 工程（P1-A 已提交 `3b8f5c6`；P1-B 已随本轮统一提交交付；原基线 1.2.0 · `d9b5440`）
 
 按《zhuli 产品技术开发总规格 V1.4》建立的**新独立原生 Android 工程**，不是旧 LastChat/RikkaHub 壳的延续。
 产品定位：聊天为主入口、Android 本机能力为执行基础、云端模型为推理核心的本地优先个人助理。
@@ -8,7 +8,7 @@ GitHub：<https://github.com/asd1548428584-cloud/zhuli-android>（Public，`main
 > **提交状态**：原基线 `main`@`d9b544046ca663c8be7ed32f0d27fed6e7e8a86d`（`d9b5440`，CI Run `51912100726` success）。
 > **P1-A（后台可靠性与状态真实性专项）已提交并推送**：commit [`3b8f5c6b71cb21d504e55d91d5751139dadc3c96`](https://github.com/asd1548428584-cloud/zhuli-android/commit/3b8f5c6b71cb21d504e55d91d5751139dadc3c96)（短 `3b8f5c6`），CI Run [`51916467495`](https://github.com/asd1548428584-cloud/zhuli-android/actions/runs/51916467495) **success**（head_sha=`3b8f5c6`）。
 > 本文档记录的是 P1-A 代码提交 `3b8f5c6` 的验证结果；文档同步提交只做记录更新，不改变代码或验证结果。
-> **P1-B（隐私与数据生命周期专项）代码完成 + 自动化验证通过，待提交**：R-06/R-09/来源删除级联/审批取消竞态；尚未 commit/push，不产生新 commit SHA / CI Run（门禁数字为工作区构建结果，见下）。
+> **P1-B（隐私与数据生命周期专项）已随本轮统一提交交付**：R-06/R-09/来源删除级联/审批取消竞态代码完成 + 自动化验证通过（见下）；本轮统一提交不写新 commit SHA / CI Run，P1-A `3b8f5c6` 与原基线 `d9b5440` 历史记录保留。
 
 > **当前总方案**：《[zhuli 个人助理 Android 项目总体建设方案 V2.0](docs/plans/zhuli_个人助理_成熟产品标准_总体建设方案_V2.0.md)》
 > 已入库 `docs/plans/`，是产品标准、架构原则与阶段顺序（P0–P9）的唯一总方案事实源；
@@ -38,7 +38,7 @@ GitHub：<https://github.com/asd1548428584-cloud/zhuli-android>（Public，`main
 | Debug APK | **46,765,089 字节**，SHA-256 `4727684A2B600BAA9B4E0DA1C1A226132A309F6B21C7344791FFF3B5DA0780F7` |
 | 证据 | `docs/evidence/P1-A-验证记录.md` |
 
-**P1-B 工作区改动（代码完成 + 自动化验证通过，待提交）**
+**P1-B 已随本轮统一提交交付（代码完成 + 自动化验证通过）**
 
 | 项 | 值 |
 |---|---|
@@ -48,7 +48,7 @@ GitHub：<https://github.com/asd1548428584-cloud/zhuli-android>（Public，`main
 | app UI instrumented（NX733J） | 1 / 1 通过 |
 | Android lint | **0 error**（17 warning + 1 hint，既有项，改动文件无新增告警） |
 | 16 KB 静态门禁 | PASS |
-| Debug APK | **47,575,597 字节**，SHA-256 `BEAC3F6E7988B441D68D683A1B5DFDE8F8F525EF3A89FB41E7A620AAD90673EB`（含 P1-B 改动；P1-A `3b8f5c6` APK 为 46,765,089 字节） |
+| Debug APK | **46,016,194 字节**，SHA-256 `DB8CF212E368A9041FE17A157CC46885D73BF8C41BE2392EF69E0308CFD38CE6`（含 P1-B 改动；P1-A `3b8f5c6` APK 为 46,765,089 字节） |
 | 证据 | `docs/evidence/P1-B-验证记录.md` |
 
 | 项 | 值 |
@@ -98,7 +98,7 @@ GitHub：<https://github.com/asd1548428584-cloud/zhuli-android>（Public，`main
 | B9 数据生命周期与交付 | TODO | 备份恢复端到端、Release、交付 |
 
 > **P1-A（后台可靠性与状态真实性专项，R-01~R-05 + eligibility 真实接线 + handler 盘点）已提交 `3b8f5c6` 并推送，CI Run `51916467495` success**：772 JVM / core:data 49 + app 1 instrumented（NX733J）/ lint 0 error / APK 46,765,089 字节（见 `docs/evidence/P1-A-验证记录.md`）。
-> **P1-B（隐私与数据生命周期专项，R-06/R-09/来源删除级联/审批取消竞态）代码完成 + 自动化验证通过，待提交**：791 JVM / core:data 55 + app UI 1 instrumented（NX733J）/ lint 0 error / 16KB gate PASS / APK 47,575,597 字节（见 `docs/evidence/P1-B-验证记录.md`）。
+> **P1-B（隐私与数据生命周期专项，R-06/R-09/来源删除级联/审批取消竞态）已随本轮统一提交交付**：791 JVM / core:data 55 + app UI 1 instrumented（NX733J）/ lint 0 error / 16KB gate PASS / APK 46,016,194 字节（见 `docs/evidence/P1-B-验证记录.md`）。
 > **仍未覆盖（不得写成完成）**：真实 WorkManager 周期触发、系统杀进程恢复、预算耗尽、撤权真机手工矩阵；P1-B 的 WebSearchService 手动逐跳无 MockWebServer 覆盖、WebSearchSettingsCard 自测未接审计、取消后工具调用=0 无确定性测试、删除级联 repository 内异常仍返回部分计数、UNKNOWN 语义等未改项（见 P1-B 证据 §6）；MEMORY_MAINTENANCE/BACKUP 未实现（若入队保持 PAUSED/HANDLER_NOT_REGISTERED）；分享 sourceKey 幂等（E-8）未修。
 
 ## 骨架边界（明确"有骨架 ≠ 可用"）
@@ -129,7 +129,7 @@ GitHub：<https://github.com/asd1548428584-cloud/zhuli-android>（Public，`main
 | 统一构建 | `BUILD SUCCESSFUL`；Debug APK、androidTest APK 均成功 |
 | Debug APK | `1.2.0` (versionCode 5)，**46,765,089 字节**，SHA-256 `4727684A…780F7`（含 P1-A 改动；原基线 `d9b5440` APK 为 46,409,537 字节） |
 
-**P1-B 工作区改动门禁（代码完成 + 自动化验证通过，待提交）**
+**P1-B 本轮统一提交交付门禁（代码完成 + 自动化验证通过）**
 
 | 门禁 | 结果 |
 |---|---|
@@ -139,7 +139,7 @@ GitHub：<https://github.com/asd1548428584-cloud/zhuli-android>（Public，`main
 | app UI instrumented | **1 / 1 通过**（NX733J） |
 | 16 KB 静态门禁 | PASS |
 | 统一构建 | `BUILD SUCCESSFUL`；Debug APK、androidTest APK 均成功 |
-| Debug APK | `1.2.0` (versionCode 5)，**47,575,597 字节**，SHA-256 `BEAC3F6E…673EB`（含 P1-B 改动；P1-A `3b8f5c6` APK 为 46,765,089 字节） |
+| Debug APK | `1.2.0` (versionCode 5)，**46,016,194 字节**，SHA-256 `DB8CF212…38CE6`（含 P1-B 改动；P1-A `3b8f5c6` APK 为 46,765,089 字节） |
 
 **原基线 `d9b5440` 已验证项（历史，仍有效）**
 
@@ -190,7 +190,7 @@ $env:ANDROID_SERIAL = "emulator-5554"
 - **真机专项未做**：NX733J 只验证了最小闭环；厂商后台保活、耗电、覆盖升级全套、16KB page-size 真机、长期运行未验。
 - **Embedding 向量索引**：当前 Provider（`xing4.1-preview`）不支持 Embedding，检索走关键词降级兜底；语义检索需支持 Embedding 的 Provider（外部凭据）。
 - **后台可靠性（P1-A，已提交 `3b8f5c6` + CI `51916467495` success，代码完成+自动化验证通过）**：R-01~R-05 已落地（772 JVM / NX733J instrumented / lint 0 error，见 `docs/evidence/P1-A-验证记录.md`）；**仍未做**：真实 WorkManager 周期触发、系统杀进程恢复、预算耗尽、撤权真机手工矩阵；MEMORY_MAINTENANCE/BACKUP 未实现（若入队保持 PAUSED/HANDLER_NOT_REGISTERED）；分享 sourceKey 幂等（E-8）未修。
-- **P1-B（隐私与数据生命周期专项，代码完成 + 自动化验证通过，待提交）**：R-06 Chat 记忆策略 fail-closed、R-09 PublicDns 连接层公网绑定+逐跳校验、来源删除级联（墓碑→embedding 同步删、候选 REJECTED/SOURCE_GONE）、审批取消 Mutex 串行化（791 JVM / core:data 55 + app UI 1 instrumented NX733J / lint 0 error / 16KB gate PASS / APK 47,575,597 字节，见 `docs/evidence/P1-B-验证记录.md`）；**仍未做**：撤权/删除级联真机手工矩阵、WebSearchService 手动逐跳无 MockWebServer 覆盖（引擎 URL 硬编码）、WebSearchSettingsCard 自测未接审计回调、取消后工具调用=0 无确定性测试（有 Mutex+代码路径+repository 并发测试佐证）、删除级联 repository 内异常仍返回部分计数、UNKNOWN 语义/consume 返回值/只读 FAILED 重领/resolveUnknown UI 未改；尚未 commit/push，不产生新 commit SHA / CI Run。
+- **P1-B（隐私与数据生命周期专项，已随本轮统一提交交付，代码完成 + 自动化验证通过）**：R-06 Chat 记忆策略 fail-closed、R-09 PublicDns 连接层公网绑定+逐跳校验、来源删除级联（墓碑→embedding 同步删、候选 REJECTED/SOURCE_GONE）、审批取消 Mutex 串行化（791 JVM / core:data 55 + app UI 1 instrumented NX733J / lint 0 error / 16KB gate PASS / APK 46,016,194 字节，见 `docs/evidence/P1-B-验证记录.md`）；**仍未做**：撤权/删除级联真机手工矩阵、WebSearchService 手动逐跳无 MockWebServer 覆盖（引擎 URL 硬编码）、WebSearchSettingsCard 自测未接审计回调、取消后工具调用=0 无确定性测试（有 Mutex+代码路径+repository 并发测试佐证）、删除级联 repository 内异常仍返回部分计数、UNKNOWN 语义/consume 返回值/只读 FAILED 重领/resolveUnknown UI 未改。
 - **聊天写入预览卡**：写操作审批已在 Agent 工作台达标（A11 Agent 侧），聊天内预览+批准未接（P2）。
 - **备份恢复端到端**：加密容器/导出/预览/恢复代码存在；错误口令、损坏文件、恢复中断、恢复后重建任务与提醒未实测。
 - **非空来源同步**：日历/联系人/通话等读取器已接入 SourceSyncService，但未在设备插入真实数据做非空同步验收；特殊权限逐项开启后采集未验。
