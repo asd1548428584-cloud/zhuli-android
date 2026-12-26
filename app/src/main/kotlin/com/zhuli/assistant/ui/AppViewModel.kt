@@ -24,6 +24,10 @@ import com.zhuli.assistant.core.model.capability.CapabilityRecord
 import com.zhuli.assistant.core.model.diagnostics.DiagnosticEvent
 import com.zhuli.assistant.core.model.diagnostics.DiagnosticSeverity
 import com.zhuli.assistant.core.model.diagnostics.DiagnosticTokens
+import com.zhuli.assistant.core.model.inbox.InboxAssembler
+import com.zhuli.assistant.core.model.inbox.InboxProcessingStatus
+import com.zhuli.assistant.core.model.inbox.SourceEvent
+import com.zhuli.assistant.core.model.inbox.TimelineItem
 import com.zhuli.assistant.core.model.secret.SecretStoreOutcome
 import com.zhuli.assistant.di.AppContainer
 import com.zhuli.assistant.platform.capture.DefaultPackageAllowlist
@@ -127,6 +131,8 @@ data class AppUiState(
     val sourceSyncBusy: Boolean = false,
     /** 最近一次同步/授权操作的中文提示（固定文案，无正文）。 */
     val sourceSyncMessage: String? = null,
+    /** A41：基于真实采集来源组装的信息箱时间线。 */
+    val sourceTimeline: List<TimelineItem> = emptyList(),
 ) {
     val themeValue: String
         get() = settings.firstOrNull { it.definition.id == AppearanceCapabilityProvider.THEME_ID }?.value
@@ -525,6 +531,21 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
             val summary = handle.usage.summary()
             val lastUsage = handle.usage.recent(1).firstOrNull()
             val sourceSummary = handle.sources.summary()
+            val sourceTimeline = try {
+                val events = handle.sources.recent(50).map { row ->
+                    SourceEvent(
+                        sourceId = row.id,
+                        sourceType = row.sourceType,
+                        canonicalKey = row.sourceKey.ifBlank { row.id },
+                        occurredAt = row.capturedAt,
+                        count = 1,
+                        status = InboxProcessingStatus.PENDING,
+                    )
+                }
+                InboxAssembler.assemble(events)
+            } catch (_: Exception) {
+                emptyList()
+            }
             val sourceConfigs = handle.dataSourceConfig.all()
             val notificationRules = handle.notificationSources.all()
             val recentAudits = handle.outboundAudit.recent(8)
@@ -585,6 +606,7 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
                         ?.value?.toLongOrNull() ?: 0L,
                 ),
                 sourceSummary = sourceSummary,
+                sourceTimeline = sourceTimeline,
                 sourceConfigs = sourceConfigs,
                 notificationRules = notificationRules,
                 recentAudits = recentAudits,
@@ -602,6 +624,7 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
                 provider = snapshot.provider,
                 usage = snapshot.usage,
                 sourceSummary = snapshot.sourceSummary,
+                sourceTimeline = snapshot.sourceTimeline,
                 sourceConfigs = snapshot.sourceConfigs,
                 notificationRules = snapshot.notificationRules,
                 recentAudits = snapshot.recentAudits,
@@ -619,6 +642,7 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
         val provider: ProviderUi,
         val usage: UsageUi,
         val sourceSummary: SourceSummary,
+        val sourceTimeline: List<TimelineItem>,
         val sourceConfigs: List<DataSourceConfigEntity>,
         val notificationRules: List<NotificationSourceRuleEntity>,
         val recentAudits: List<OutboundAuditEntity>,

@@ -205,19 +205,31 @@ private fun QueueStatusCard(stats: WorkbenchStatsUi) {
 
 @Composable
 private fun InboxOverviewCard(state: AppUiState) {
-    val byChannel = state.sourceSummary.byType.entries
-        .groupingBy { InboxAssembler.channelOf(it.key) }
-        .fold(0) { acc, entry -> acc + entry.value }
     InfoCard(title = "信息箱概览", modifier = Modifier.testTag("inbox_overview")) {
-        if (byChannel.isEmpty() || byChannel.values.all { it == 0 }) {
-            EmptyState(message = "暂无采集来源")
-        } else {
-            InboxChannel.entries.forEach { channel ->
-                val count = byChannel[channel] ?: 0
+        val timeline = state.sourceTimeline
+        if (timeline.isNotEmpty()) {
+            val formatter = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
+            timeline.take(10).forEach { item ->
+                val time = formatter.format(Date(item.occurredAt))
                 Text(
-                    "${inboxChannelLabel(channel)}：$count 条",
+                    "${inboxChannelLabel(item.channel)} · ${item.canonicalKey} · $time",
                     style = MaterialTheme.typography.bodyMedium,
                 )
+            }
+        } else {
+            val byChannel = state.sourceSummary.byType.entries
+                .groupingBy { InboxAssembler.channelOf(it.key) }
+                .fold(0) { acc, entry -> acc + entry.value }
+            if (byChannel.isEmpty() || byChannel.values.all { it == 0 }) {
+                EmptyState(message = "暂无采集来源")
+            } else {
+                InboxChannel.entries.forEach { channel ->
+                    val count = byChannel[channel] ?: 0
+                    Text(
+                        "${inboxChannelLabel(channel)}：$count 条",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
             }
         }
     }
