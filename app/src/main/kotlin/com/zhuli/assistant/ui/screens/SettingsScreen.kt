@@ -112,6 +112,7 @@ fun SettingsScreen(
                 item { SettingsMessage(state) }
                 item { ProviderSettingsCard(state, onSaveProvider, onTestProvider) }
                 item { BudgetSettingsCard(state, onSettingChanged) }
+                item { PersonaSettingsCard(state, onSettingChanged) }
             }
 
             page == SettingsPage.DATA -> LazyColumn(
