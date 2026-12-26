@@ -27,12 +27,15 @@ import com.zhuli.assistant.BuildConfig
 import com.zhuli.assistant.core.model.capability.CapabilityRecord
 import com.zhuli.assistant.core.model.capability.CapabilityState
 import com.zhuli.assistant.core.model.diagnostics.DiagnosticEvent
+import com.zhuli.assistant.core.model.inbox.InboxAssembler
+import com.zhuli.assistant.core.model.inbox.InboxChannel
 import com.zhuli.assistant.ui.AppUiState
 import com.zhuli.assistant.ui.AppViewModel
 import com.zhuli.assistant.ui.ProbeState
 import com.zhuli.assistant.ui.UsageUi
 import com.zhuli.assistant.ui.WorkbenchStatsUi
 import com.zhuli.assistant.ui.AgentUiState
+import com.zhuli.assistant.ui.components.EmptyState
 import com.zhuli.assistant.ui.components.InfoCard
 import com.zhuli.assistant.ui.components.InfoCardText
 import com.zhuli.assistant.ui.components.SectionHeader
@@ -125,6 +128,7 @@ fun WorkbenchScreen(
                 item { ProbeCard(state, onWriteProbe) }
                 item { UsageCard(state.usage) }
                 item { QueueStatusCard(state.workbench) }
+                item { InboxOverviewCard(state) }
                 item { AuditAndSourcesCard(state) }
                 item {
                     InfoCardText(
@@ -197,6 +201,35 @@ private fun QueueStatusCard(stats: WorkbenchStatsUi) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
+}
+
+@Composable
+private fun InboxOverviewCard(state: AppUiState) {
+    val byChannel = state.sourceSummary.byType.entries
+        .groupingBy { InboxAssembler.channelOf(it.key) }
+        .fold(0) { acc, entry -> acc + entry.value }
+    InfoCard(title = "信息箱概览", modifier = Modifier.testTag("inbox_overview")) {
+        if (byChannel.isEmpty() || byChannel.values.all { it == 0 }) {
+            EmptyState(message = "暂无采集来源")
+        } else {
+            InboxChannel.entries.forEach { channel ->
+                val count = byChannel[channel] ?: 0
+                Text(
+                    "${inboxChannelLabel(channel)}：$count 条",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+        }
+    }
+}
+
+private fun inboxChannelLabel(channel: InboxChannel): String = when (channel) {
+    InboxChannel.SMS -> "短信"
+    InboxChannel.EMAIL -> "邮件"
+    InboxChannel.SHARE -> "分享"
+    InboxChannel.NOTIFICATION -> "通知"
+    InboxChannel.API -> "接口"
+    InboxChannel.SYSTEM -> "系统"
 }
 
 @Composable
