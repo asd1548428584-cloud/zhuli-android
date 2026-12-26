@@ -13,6 +13,8 @@ import com.zhuli.assistant.core.data.repository.BackgroundJobRepository
 import com.zhuli.assistant.core.data.repository.JobStatus
 import com.zhuli.assistant.core.data.repository.MemoryRepository
 import com.zhuli.assistant.core.data.repository.ProviderSaveResult
+import com.zhuli.assistant.core.data.repository.ReminderRepository
+import com.zhuli.assistant.core.data.repository.ReminderStatus
 import com.zhuli.assistant.core.data.repository.SettingEntry
 import com.zhuli.assistant.core.data.repository.SettingWriteResult
 import com.zhuli.assistant.core.data.repository.SourceSummary
@@ -88,6 +90,12 @@ data class UsageUi(
     val monthlyLimitMicros: Long = 0L,
 )
 
+data class TodayReminderUi(
+    val title: String,
+    val triggerAtMillis: Long,
+    val status: String,
+)
+
 data class WorkbenchStatsUi(
     val jobPending: Int = 0,
     val jobRunning: Int = 0,
@@ -133,6 +141,8 @@ data class AppUiState(
     val sourceSyncMessage: String? = null,
     /** A41：基于真实采集来源组装的信息箱时间线。 */
     val sourceTimeline: List<TimelineItem> = emptyList(),
+    /** 今日提醒（真实提醒数据）。 */
+    val todayReminders: List<TodayReminderUi> = emptyList(),
 ) {
     val themeValue: String
         get() = settings.firstOrNull { it.definition.id == AppearanceCapabilityProvider.THEME_ID }?.value
@@ -546,6 +556,29 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
             } catch (_: Exception) {
                 emptyList()
             }
+            val todayReminders = try {
+                val repo = ReminderRepository(handle.database.reminderDao())
+                val calendar = java.util.Calendar.getInstance().apply {
+                    set(java.util.Calendar.HOUR_OF_DAY, 0)
+                    set(java.util.Calendar.MINUTE, 0)
+                    set(java.util.Calendar.SECOND, 0)
+                    set(java.util.Calendar.MILLISECOND, 0)
+                }
+                val todayStart = calendar.timeInMillis
+                val todayEnd = todayStart + 24L * 60L * 60L * 1000L
+                val pending = repo.list(ReminderStatus.PENDING)
+                val firedToday = repo.list(ReminderStatus.FIRED)
+                    .filter { it.triggerAt in todayStart until todayEnd }
+                val inToday = (pending + firedToday)
+                    .filter { it.triggerAt in todayStart until todayEnd }
+                val source = if (inToday.isNotEmpty()) inToday else pending
+                source
+                    .sortedBy { it.triggerAt }
+                    .take(20)
+                    .map { TodayReminderUi(title = it.title, triggerAtMillis = it.triggerAt, status = it.status) }
+            } catch (_: Exception) {
+                emptyList()
+            }
             val sourceConfigs = handle.dataSourceConfig.all()
             val notificationRules = handle.notificationSources.all()
             val recentAudits = handle.outboundAudit.recent(8)
@@ -607,6 +640,7 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
                 ),
                 sourceSummary = sourceSummary,
                 sourceTimeline = sourceTimeline,
+                todayReminders = todayReminders,
                 sourceConfigs = sourceConfigs,
                 notificationRules = notificationRules,
                 recentAudits = recentAudits,
@@ -625,6 +659,7 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
                 usage = snapshot.usage,
                 sourceSummary = snapshot.sourceSummary,
                 sourceTimeline = snapshot.sourceTimeline,
+                todayReminders = snapshot.todayReminders,
                 sourceConfigs = snapshot.sourceConfigs,
                 notificationRules = snapshot.notificationRules,
                 recentAudits = snapshot.recentAudits,
@@ -643,6 +678,7 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
         val usage: UsageUi,
         val sourceSummary: SourceSummary,
         val sourceTimeline: List<TimelineItem>,
+        val todayReminders: List<TodayReminderUi>,
         val sourceConfigs: List<DataSourceConfigEntity>,
         val notificationRules: List<NotificationSourceRuleEntity>,
         val recentAudits: List<OutboundAuditEntity>,

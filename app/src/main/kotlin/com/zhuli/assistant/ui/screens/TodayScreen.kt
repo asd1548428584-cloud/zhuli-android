@@ -34,6 +34,7 @@ fun TodayScreen(state: AppUiState, modifier: Modifier = Modifier) {
     ) {
         item { SectionHeader(title = "今日概览") }
         item { TodayUsageCard(state) }
+        item { TodayRemindersCard(state) }
         item { TodayInboxCard(state) }
         item { TodayQueueCard(state) }
     }
@@ -59,6 +60,24 @@ private fun TodayUsageCard(state: AppUiState) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        }
+    }
+}
+
+@Composable
+private fun TodayRemindersCard(state: AppUiState) {
+    InfoCard(title = "今日提醒", modifier = Modifier.testTag("today_reminders")) {
+        val reminders = state.todayReminders
+        if (reminders.isEmpty()) {
+            EmptyState(message = "今日暂无提醒")
+        } else {
+            val formatter = SimpleDateFormat("HH:mm", Locale.getDefault())
+            reminders.take(10).forEach { reminder ->
+                Text(
+                    "${reminder.title} · ${formatter.format(Date(reminder.triggerAtMillis))} · ${reminder.status}",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
         }
     }
 }
