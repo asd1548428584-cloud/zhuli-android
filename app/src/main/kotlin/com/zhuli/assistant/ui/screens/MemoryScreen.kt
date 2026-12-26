@@ -28,6 +28,7 @@ import com.zhuli.assistant.ui.MemoryFactUi
 import com.zhuli.assistant.ui.MemorySearchResultUi
 import com.zhuli.assistant.ui.MemoryUiState
 import com.zhuli.assistant.ui.components.EmptyState
+import com.zhuli.assistant.ui.components.SectionHeader
 
 /**
  * 记忆管理页（A4/A5）：状态摘要、检索、候选接受/拒绝、事实纠正/删除。
@@ -95,7 +96,7 @@ fun MemoryScreen(
             }
         }
 
-        item { SectionTitle("事实管理（${state.facts.size}，最多展示 50 条）") }
+        item { SectionHeader(title = "事实管理", subtitle = "共 ${state.facts.size} 条，最多展示 50 条") }
         if (state.facts.isEmpty()) {
             item {
                 EmptyState(

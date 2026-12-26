@@ -35,6 +35,7 @@ import com.zhuli.assistant.ui.WorkbenchStatsUi
 import com.zhuli.assistant.ui.AgentUiState
 import com.zhuli.assistant.ui.components.InfoCard
 import com.zhuli.assistant.ui.components.InfoCardText
+import com.zhuli.assistant.ui.components.SectionHeader
 import com.zhuli.assistant.ui.components.StatTile
 import com.zhuli.assistant.ui.theme.ZhuliDesign
 import com.zhuli.assistant.ui.screens.AgentWorkbenchSection
@@ -202,7 +203,7 @@ private fun QueueStatusCard(stats: WorkbenchStatsUi) {
 private fun ProbeCard(state: AppUiState, onWriteProbe: () -> Unit) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(16.dp)) {
-            Text("本地数据测试", style = MaterialTheme.typography.titleMedium)
+            SectionHeader(title = "本地数据测试")
             Spacer(Modifier.height(8.dp))
             Text(
                 "写入一条 LOCAL_PROBE 诊断事件并立即读回，用真实数据库验证“写得进、读得出”。",
