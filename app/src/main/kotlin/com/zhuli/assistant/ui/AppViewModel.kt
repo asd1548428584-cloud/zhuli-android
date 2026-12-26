@@ -12,6 +12,7 @@ import com.zhuli.assistant.core.data.repository.ApprovalRepository
 import com.zhuli.assistant.core.data.repository.BackgroundJobRepository
 import com.zhuli.assistant.core.data.repository.JobStatus
 import com.zhuli.assistant.core.data.repository.MemoryRepository
+import com.zhuli.assistant.core.data.repository.ParcelRepository
 import com.zhuli.assistant.core.data.repository.ProviderSaveResult
 import com.zhuli.assistant.core.data.repository.ReminderRepository
 import com.zhuli.assistant.core.data.repository.ReminderStatus
@@ -98,6 +99,14 @@ data class TodayReminderUi(
     val status: String,
 )
 
+data class ParcelUi(
+    val trackingNumber: String,
+    val carrier: String,
+    val latestStatus: String,
+    val eventCount: Int,
+    val updatedAtMillis: Long,
+)
+
 data class WorkbenchStatsUi(
     val jobPending: Int = 0,
     val jobRunning: Int = 0,
@@ -145,6 +154,8 @@ data class AppUiState(
     val sourceTimeline: List<TimelineItem> = emptyList(),
     /** 今日提醒（真实提醒数据）。 */
     val todayReminders: List<TodayReminderUi> = emptyList(),
+    /** 快递数据（真实采集归并结果）。 */
+    val parcels: List<ParcelUi> = emptyList(),
     /** A37：Health Connect 能力状态（仅能力探测，中文短句；未接入/探测失败为空）。 */
     val healthAvailability: String = "",
 ) {
@@ -583,6 +594,19 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
             } catch (_: Exception) {
                 emptyList()
             }
+            val parcels = try {
+                ParcelRepository(handle.database.parcelDao()).recent(20).map { row ->
+                    ParcelUi(
+                        trackingNumber = row.trackingNumber,
+                        carrier = row.carrier,
+                        latestStatus = row.latestStatus,
+                        eventCount = row.eventCount,
+                        updatedAtMillis = row.updatedAt,
+                    )
+                }
+            } catch (_: Exception) {
+                emptyList()
+            }
             val sourceConfigs = handle.dataSourceConfig.all()
             val notificationRules = handle.notificationSources.all()
             val recentAudits = handle.outboundAudit.recent(8)
@@ -652,6 +676,7 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
                 sourceSummary = sourceSummary,
                 sourceTimeline = sourceTimeline,
                 todayReminders = todayReminders,
+                parcels = parcels,
                 sourceConfigs = sourceConfigs,
                 notificationRules = notificationRules,
                 recentAudits = recentAudits,
@@ -672,6 +697,7 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
                 sourceSummary = snapshot.sourceSummary,
                 sourceTimeline = snapshot.sourceTimeline,
                 todayReminders = snapshot.todayReminders,
+                parcels = snapshot.parcels,
                 sourceConfigs = snapshot.sourceConfigs,
                 notificationRules = snapshot.notificationRules,
                 recentAudits = snapshot.recentAudits,
@@ -692,6 +718,7 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
         val sourceSummary: SourceSummary,
         val sourceTimeline: List<TimelineItem>,
         val todayReminders: List<TodayReminderUi>,
+        val parcels: List<ParcelUi>,
         val sourceConfigs: List<DataSourceConfigEntity>,
         val notificationRules: List<NotificationSourceRuleEntity>,
         val recentAudits: List<OutboundAuditEntity>,

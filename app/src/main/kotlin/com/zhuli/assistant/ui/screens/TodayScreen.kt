@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import com.zhuli.assistant.core.model.inbox.InboxChannel
 import com.zhuli.assistant.ui.AppUiState
 import com.zhuli.assistant.ui.AppViewModel
+import com.zhuli.assistant.ui.ParcelUi
 import com.zhuli.assistant.ui.components.EmptyState
 import com.zhuli.assistant.ui.components.InfoCard
 import com.zhuli.assistant.ui.components.SectionHeader
@@ -38,6 +39,7 @@ fun TodayScreen(state: AppUiState, modifier: Modifier = Modifier) {
         item { TodayHealthCard(state) }
         item { TodayRemindersCard(state) }
         item { TodayInboxCard(state) }
+        item { TodayParcelsCard(state) }
         item { TodayQueueCard(state) }
     }
 }
@@ -117,6 +119,31 @@ private fun TodayInboxCard(state: AppUiState) {
                     )
                     Text(
                         "${formatter.format(Date(item.occurredAt))} · 共${item.evidenceCount}次/来源${item.evidenceSourceIds.size}个",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TodayParcelsCard(state: AppUiState) {
+    InfoCard(title = "快递", modifier = Modifier.testTag("today_parcels")) {
+        val parcels = state.parcels
+        if (parcels.isEmpty()) {
+            EmptyState(message = "暂无快递")
+        } else {
+            val formatter = SimpleDateFormat("MM-dd", Locale.getDefault())
+            parcels.take(10).forEach { parcel ->
+                Column {
+                    Text(
+                        "${parcel.carrier} · ${parcel.trackingNumber}",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        "${parcel.latestStatus} · 共${parcel.eventCount}次 · ${formatter.format(Date(parcel.updatedAtMillis))}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
