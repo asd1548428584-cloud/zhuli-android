@@ -3,6 +3,7 @@ package com.zhuli.assistant.di
 import android.content.Context
 import com.zhuli.assistant.capability.AiCapabilityProvider
 import com.zhuli.assistant.capability.AppearanceCapabilityProvider
+import com.zhuli.assistant.capability.PersonaCapabilityProvider
 import com.zhuli.assistant.core.ai.ChatModelClient
 import com.zhuli.assistant.core.ai.OpenAiCompatibleClient
 import com.zhuli.assistant.core.data.db.ZhuliDatabase
@@ -230,6 +231,7 @@ class AppContainer(context: Context) {
     init {
         capabilityRegistry.register(AppearanceCapabilityProvider())
         capabilityRegistry.register(AiCapabilityProvider())
+        capabilityRegistry.register(PersonaCapabilityProvider())
     }
 
     sealed interface BootOutcome {
