@@ -26,6 +26,7 @@ import com.zhuli.assistant.ui.AgentStepView
 import com.zhuli.assistant.ui.AgentTaskView
 import com.zhuli.assistant.ui.ApprovalView
 import com.zhuli.assistant.ui.AgentUiState
+import com.zhuli.assistant.ui.components.EmptyState
 
 /**
  * A7/A8 工作台 Agent 区域：任务与审批。
@@ -145,11 +146,7 @@ fun AgentWorkbenchSection(
 
         if (state.tasks.isEmpty() && state.pendingApprovals.isEmpty() && state.loading.not()) {
             Spacer(Modifier.height(8.dp))
-            Text(
-                "暂无任务与待审批操作；输入目标后点「制定计划」开始。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            EmptyState(message = "暂无任务与待审批操作；输入目标后点「制定计划」开始。")
         }
     }
 }
