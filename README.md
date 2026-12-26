@@ -1,85 +1,135 @@
-# zhuli · 独立原生 Android 工程（V1.4 / 1.1.0 可用版完善）
+# zhuli · 独立原生 Android 工程（原基线 1.2.0 · `d9b5440` + P1-A 工作区改动待提交）
 
 按《zhuli 产品技术开发总规格 V1.4》建立的**新独立原生 Android 工程**，不是旧 LastChat/RikkaHub 壳的延续。
-在 1.0.0 基线上，本轮按用户反馈完成了“可用版完善”：来源权限一键开启、真实应用白名单、来源同步、
-DLP/云端处理授权真正生效、设置拆分为设置中心、免费多引擎搜索与网页文字阅读、分享网址阅读、API 日报/周报、
-新建对话/历史选择。
-
-**1.1.0 是开发/模拟器验证版本，不是最终真机验收版本**：真机验收由用户进行；未验证边界见下。
+产品定位：聊天为主入口、Android 本机能力为执行基础、云端模型为推理核心的本地优先个人助理。
 
 GitHub：<https://github.com/asd1548428584-cloud/zhuli-android>（Public，`main`）。
 
-> **目标态改造（进行中，2026-12-25 起）**：按《zhuli Android 目标态改造实施总方案 V1.2》推进，
-> 基线 `main`@`5b499ae`。已完成 **B0 现状锁定** 与 **B1 安全与来源可信度修复**（记忆出网授权统一、
-> 模型不自授信、SHARE 降为外部来源、SSRF/DNS 校验、国际号码脱敏、简报历史 AES-GCM 加密）。
-> B1 已通过全模块 JVM 测试 + lint(0 error) + Debug 构建；Debug APK 46,204,178 字节，
-> SHA-256 `6f258f24…b17b`。未做模拟器/真机手工验收。后续按 B2→…→B9 逐批推进，每批回写验证证据。
-> 任务追踪见 `docs/implementation/目标态任务追踪.md`，差距见 `docs/implementation/当前实现差距清单.md`，
-> B1 证据见 `docs/evidence/B1-验证记录.md`。
+> **提交状态**：原基线 `main`@`d9b544046ca663c8be7ed32f0d27fed6e7e8a86d`（`d9b5440`，CI Run `51912100726` success）。
+> **P1-A（后台可靠性与状态真实性专项）代码已完成并验证，改动在工作区、尚未 commit/push**——本文门禁数字为工作区构建结果，最终 commit SHA 与 CI Run 以提交后为准。
 
-| 项 | 当前值 |
+> **当前总方案**：《[zhuli 个人助理 Android 项目总体建设方案 V2.0](docs/plans/zhuli_个人助理_成熟产品标准_总体建设方案_V2.0.md)》
+> 已入库 `docs/plans/`，是产品标准、架构原则与阶段顺序（P0–P9）的唯一总方案事实源；
+> 任务追踪见 `docs/implementation/目标态任务追踪.md`，验收指标见 `docs/implementation/验收指标对照_A1-A43.md`。
+
+## 当前状态总览（2026-12-26）
+
+**原基线（已提交，`main`@`d9b5440`）**
+
+| 项 | 值 |
+|---|---|
+| 版本 | **`1.2.0`**（versionCode 5，`BUILD_STAGE=1.2`） |
+| 提交 | `d9b544046ca663c8be7ed32f0d27fed6e7e8a86d`（CI Run [`51912100726`](https://github.com/asd1548428584-cloud/zhuli-android/actions/runs/51912100726) success） |
+| JVM 单元测试（原基线） | 748 / 748 通过 |
+| Debug APK（原基线） | 46,409,537 字节，SHA-256 `49E8397881B6F6D93DE1C12C73050F2F84BE27721EF6223A4F8EFF60F58E6489` |
+
+**P1-A 工作区改动（代码完成并验证，待提交，不产生新 SHA/CI）**
+
+| 项 | 值 |
+|---|---|
+| P1-A 状态 | **代码完成 + 自动化验证通过**（R-01~R-05：租约 fencing/续租、eligibility 真实门控、网络领取过滤、BriefHandler 分段、提醒统一字符串 ID）；真机手工矩阵未做（见边界） |
+| JVM 单元测试 | **772 / 772 通过**（原 748 + 新增 24） |
+| core:data instrumented（NX733J） | 49 / 49 通过（含新增 8 个租约测试） |
+| app instrumented（NX733J） | 1 / 1 通过（顺带修正 MainNavigationTest 适配计划页布局） |
+| Android lint | **0 error**（17 warning + 1 hint，既有项，改动文件无新增告警） |
+| Debug APK | **46,765,089 字节**，SHA-256 `4727684A2B600BAA9B4E0DA1C1A226132A309F6B21C7344791FFF3B5DA0780F7` |
+| 证据 | `docs/evidence/P1-A-验证记录.md` |
+
+| 项 | 值 |
 |---|---|
 | applicationId / namespace | `com.zhuli.assistant` |
 | 构建 | AGP 9.5.3 · Gradle 9.6.1 · Kotlin 2.3.20 · JDK 17 |
 | SDK | compileSdk / targetSdk 37 · minSdk 28 · build-tools 37.0.0 |
-| 数据库 | Room 2.8.5 + SQLCipher 4.22.0 · `zhuli.db` · schema v5 |
-| 版本 | `1.1.0`（versionCode 4，`BUILD_STAGE=1.1`） |
-| 新增依赖 | Jsoup 1.18.3（网页文字提取；App 单元测试用 okhttp mockwebserver） |
+| 数据库 | Room 2.8.5 + SQLCipher 4.22.0 · `zhuli.db` · **schema v7**（MIGRATION_1_2…6_7，无 destructive；v5→v6 审批参数持久化，v6→v7 parcel 表） |
 
-## 1.1 本轮新增/修复
+### 真机验收（2026-12-26，努比亚 NX733J / Android 16 / API36）
 
-- **授权、DLP 真正生效**：
-  - 采集入队后台抽取前检查数据源 `allowApiProcessing`，记忆抽取服务出网前再次强校验；
-  - Embedding 重建、聊天记忆注入只使用来源允许云端处理的 ACTIVE 记忆；无采集来源的用户直建记忆可用；
-  - 搜索查询：硬红线命中即阻断（不发请求），手机号/邮箱/地址形态脱敏后搜索；
-  - 新增 `BRIEF`、`WEB_SEARCH`、`PAGE_READ` 出网用途；网页/搜索上下文经 Chat 客户端统一走 EgressGateway；
-  - 设置→「隐私与 DLP」页说明规则并展示审计统计（不含正文）。
-- **权限与来源真实化**：
-  - 运行时权限实际弹窗申请；通知监听、App 使用情况特殊权限跳系统设置页并显示状态；
-  - 「一键申请运行时权限」后在已授权来源中开启可批量入口；未授权时点击来源开关只申请权限，不代开；
-  - 为通知白名单读取真实已安装应用（`queryIntentActivities` + `<queries>`，API36 实测 19 个应用），展示名称、包名、图标、搜索与开关并持久化；首次自动初始化规则；
-  - 日历/联系人/通话/AppUsage/位置读取器接入 `SourceSyncService`（每来源最多 40 条、幂等 sourceKey、入库后仅允许 API 时入队抽取）；保留健康数据 stub 提示。
-- **设置重做**：单页堆叠改为「设置中心」+ 7 个子页：AI 与模型 / 数据与权限 / 隐私与 DLP / 记忆、简报与技能 / 网页与搜索 / 备份与恢复 / 通用与外观；返回键与返回按钮可用。
-- **免费多引擎搜索 + 网页文字阅读**：
-  - 无需额外 Key 的 9 个适配器：Bing、百度、360 搜索（Tier1，优先并发）；DuckDuckGo HTML/Lite、Yahoo、Mojeek、Brave、SearXNG（失败回退）；
-  - 7 秒单引擎超时、两档并发、URL 去重（Bing/DDG/360 跳转尽量解码）、失败记录不抛到 UI；
-  - Jsoup 提取正文（移除脚本/样式/导航等，html/meta 标题描述），上限 12,000 字；仅 http/https、拒绝本机/私网/IPv6 回环、2MB 上限、最多 3 次手动跳转；
-  - 设置页「网页与搜索」提供“试搜/读取网页”自测入口（不耗模型额度）。
-- **聊天网页能力**：
-  - 聊天输入栏「联网搜索」开关（默认关）；开启后搜索并把结果摘要/前 2 个网页正文作为不可信背景，附来源标题/URL；请求改用 WEB_SEARCH/PAGE_READ 用途；
-  - 分享网址/文字给本应用会打开聊天页并实际读取网页：显示标题、字数、正文预览、来源；预填问题；「打开原网页」可跳系统浏览器；
-  - 聊天页新增「新对话」与会话切换（最近 20 条，标题取首条用户消息，不删除历史）；修复主线程搜索网络调用（服务内部 `Dispatchers.IO`）。
-- **API 日报/周报**：「AI 今日简报」「AI 本周简报」：本地统计（来源、提醒、记忆、用量、周费用/请求）→ BRIEF 用途、D2 出网、Prompt 禁止编造数字并附来源 → 成功显示 AI 文本；无数据/无 Provider/无 Key/预算/隐私阻断/错误时退回本地模板并标注原因；历史保存在应用私有 `brief-history.json`（最多 30 条，可清空）；周报请求数仅按最近 500 条 API 记录可算范围统计。
-- **对话历史**：新增 `ConversationDao.recent` / `ConversationRepository.recent/get/startNew`；ChatViewModel 支持新对话、切换会话并加载消息。
+最小闭环在真机实测**全部通过**：采集 → 记忆抽取 → 接受/检索 → Agent 规划 → 审批 → 工具执行 → 提醒创建/注册/**到点通知(FIRED)** → 简报（**AI 生成**）→ 出网审计计数 → 云模型流式聊天 → Chat 入口只读工具自主执行 → 分享来源注入。
+真机暴露并修复 **3 个阻断级缺陷 + 1 个隐私门误阻断**，均在 1.2.0 覆盖安装复验通过：
 
-## 1.0 已有基础（仍保留）
+| 缺陷 | 根因 | 修复 |
+|---|---|---|
+| D1（P0 崩溃） | 记忆页 LazyColumn 三段 items 共用 key 命名空间，同 id 候选+事实同屏必崩 | `MemoryScreen.kt` 分段 key 前缀，真机复验通过 |
+| D2（P0 规划） | `AgentPlanner` 未注入当前时间，相对时间算成过去 epoch；初版 13 位毫秒命中银行卡红线致 `PRIVACY_BLOCKED` | 注入 10 位 Unix 秒时间基准 + 回归单测，真机复验正确规划 |
+| D3（P0 提醒 FIRED） | `ReminderScheduler` 用隐式广播 PendingIntent，Android 8+ 不投递到清单接收器（rc=0/sz=0） | 改显式组件广播，真机复验到点弹通知且状态变 FIRED |
+| D4（P1 简报） | AI 简报把来源标题（短信正文）拼入请求命中 SecretScanner 硬红线，回退本地模板 | 发送前过滤敏感标题/样本 + 时间改 Unix 秒，真机复验「AI 生成」成功 |
 
-A0/A1 基座（Room/SQLCipher/Keystore/Capability/设置/诊断/SecretStore；OpenAI-compatible 流式 Chat、用量与预算硬门）、
-A2 EgressGateway（结构化白名单、硬红线阻断、文本脱敏、二进制授权、无正文审计）、A3 采集适配、
-A4/A5 记忆/Embedding、A6 后台 WorkManager、A7/A8 Agent 工具与审批、A9/A10 学习技能、A11 口令加密备份。
+详细矩阵、截图与边界见 `docs/evidence/真机验收-验证记录.md`。
 
-## 验证（2026-12-24，本机）
+### 历史版本（仅作记录，不是当前状态）
+
+- **1.1.0（可用版完善）**：来源权限一键开启、真实应用白名单、来源同步、DLP/云端处理授权生效、设置中心、免费多引擎搜索与网页阅读、分享网址阅读、API 日报/周报、对话历史。636 JVM 测试 / lint 0 error / 三台 AVD instrumented 通过；CI Run `51601953796` success。历史记录见 `docs/evidence/1.1-验证记录.md`、`docs/plans/编写进度.md`。
+- **1.0.0（基座）**：A0/A1 基座（Room/SQLCipher/Keystore/Capability/设置/诊断/SecretStore；OpenAI-compatible 流式 Chat、用量与预算硬门）、A2 EgressGateway、A3 采集适配、A4/A5 记忆/Embedding、A6 后台 WorkManager、A7/A8 Agent 工具与审批、A9/A10 学习技能、A11 口令加密备份。524 JVM 测试 / 三台 AVD 通过；CI Run `50829200115` success。历史记录见 `docs/evidence/1.0-验证记录.md`。
+
+## 目标态改造进度（B0–B9，按 V2.0 总方案口径）
+
+状态统一为：**代码存在 / JVM 通过 / 模拟器通过 / 真实 API 通过 / 真机通过 / 发布**，不与单一 DONE 混写。
+
+| 批次 | 状态 | 要点 |
+|---|---|---|
+| B0 现状锁定 | DONE | 差距清单 + 追踪表 + 基线构建 |
+| BUX UI/UX 与 Design System | PARTIAL | docs/design 4 文档 + ZhuliDesign 令牌 + StatTile；全站主题与逐屏重做待续（A25/A26 部分落地） |
+| B1 安全与来源可信度 | DONE | 出网旁路封堵、来源授权统一、模型不自授信、SSRF/DNS、国际号脱敏、简报 AES-GCM 加密 |
+| B2 Agent 执行可靠性 | DONE | 审批参数持久化(argsJson)、取消安全、step-ID 复合键、租约回收/UNKNOWN（DB 迁移需设备专项） |
+| B3 聊天与原生工具打通 | PARTIAL | Chat 复用单一工具注册表，自主执行只读 R0 工具，写走审批；**聊天内写入预览卡未接** |
+| B3.2 官方服务连接器 | PARTIAL | ConnectorRegistry 渠道骨架 + 官方接口优先；**OAuth 真实交换/刷新/撤销未做**（见下） |
+| B3.5 GUI 跨应用自动化 | TODO | 无障碍服务未做，V2.0 列为后期可选 |
+| B4 采集/后台队列/提醒闭环 | PARTIAL | FIRED 回写 + 开机重排 + **P1-A 后台可靠性（R-01~R-05：租约 fencing/续租、eligibility 真实门控、网络领取过滤、简报分段、提醒统一字符串 ID）已完成并验证**；剩余：MEMORY_MAINTENANCE/BACKUP 未实现、分享 sourceKey 幂等（E-8）未修 |
+| B5 自动记忆闭环 | DONE | Chat 语义检索 + 对话结束抽取管线 + CHAT 源保守自动保存 |
+| B6 经验学习与技能 | DONE | 统一真实工具 ID + 静态校验/dry-run，去掉假 testReport |
+| B7 日报/周报与主动服务 | PARTIAL | 定时入队+本地模板+加密历史完成；PROACTIVE_SCAN 与通知接线未完成 |
+| B8 工作台模块化能力 | PARTIAL | 真实队列/记忆/审批/出网计数接入；Capability Provider 示例与脱敏导出待补 |
+| B9 数据生命周期与交付 | TODO | 备份恢复端到端、Release、交付 |
+
+> **P1-A（后台可靠性与状态真实性专项，R-01~R-05 + eligibility 真实接线 + handler 盘点）代码已完成并验证**：772 JVM / core:data 49 + app 1 instrumented（NX733J）/ lint 0 error / APK 46,765,089 字节（见 `docs/evidence/P1-A-验证记录.md`）。
+> **仍未覆盖（不得写成完成）**：真实 WorkManager 周期触发、系统杀进程恢复、预算耗尽、撤权真机手工矩阵；P1-B（记忆 fail-closed、DNS 实际连接目标、删除级联）未开始；MEMORY_MAINTENANCE/BACKUP 未实现（若入队保持 PAUSED/HANDLER_NOT_REGISTERED）；分享 sourceKey 幂等（E-8）未修。最终提交/CI 未做。
+
+## 骨架边界（明确"有骨架 ≠ 可用"）
+
+以下能力目前只有**骨架/策略层**，真实链路未通，界面不得显示虚假状态：
+
+| 能力 | 现有骨架 | 未完成边界 |
+|---|---|---|
+| OAuth 连接器 | `ConnectorRegistry` 渠道登记 + 优先级选择 + PKCE/OAuth 配置模型 | 真实授权跳转回调、Token 交换/刷新/撤销、同步游标、连接状态页——均需外部资质/账号，未做 |
+| Health Connect | 能力探测 + 未接通 adapter stub | 未申请读权限、未实际读取任何健康数据；仅显示能力状态，不显示虚构步数/睡眠 |
+| GUI 自动化 | 无 | 无障碍服务未做；V2.0 列为后期可选，需政策评估后才考虑 |
+| 媒体/文件 | MIME 分类与支持策略（`MultimodalCapabilityPolicy`） | Photo Picker / SAF 未接；上传前预览与云端授权未做；不默认扫描任何目录 |
+| 信息箱时间线 | `InboxTimeline`/`CanonicalEventMerger` 归并算法 + 单测 | 各业务域 canonicalKey 生成与采集接线不完整；处理状态/计数尚非全真实 |
+| 快递 | 运单规整/承运商识别/canonicalKey/归并模型 + `parcel` 表 | 仅"本地识别"；真实物流轨迹/官方接口未接通前只能显示"已识别运单号"，不得显示虚构运输状态 |
+| 助手人格 | `AssistantPersona` 模型 + 范围校验 + 设置页人格卡（可编辑保存） | `ChatViewModel` 已把语气/详略/幽默/主动程度作为 system 提示注入；未做独立真机验收，人格只影响表达，不改变安全策略 |
+| 经验学习 | 重复指令候选检测策略 + 单测 | Learning 持久化/停用/回滚、Chat 匹配复用未完成 |
+
+## 验证（2026-12-26，本机 + 真机）
+
+**P1-A 工作区改动门禁（当前代码）**
 
 | 门禁 | 结果 |
 |---|---|
+| 全模块 JVM 单元测试 | **772 / 772 通过**（failures 0, errors 0, skipped 0；原基线 748 + 新增 24） |
+| Android lint（`:app:lintDebug`） | **0 error**（17 warning + 1 hint，均为既有项，改动文件无新增告警） |
+| core:data connectedDebugAndroidTest | **49 / 49 通过**（NX733J / Android 16 / API36；含新增 8 个租约测试） |
+| app connectedDebugAndroidTest | **1 / 1 通过**（NX733J；顺带修正 MainNavigationTest 适配计划页布局） |
 | 统一构建 | `BUILD SUCCESSFUL`；Debug APK、androidTest APK 均成功 |
-| JVM 单元测试 | **636 / 636 通过**：model 11、privacy 30、ai 53、memory 64、agent 82、brief 7、backup 7、platform:capture 86、app 296 |
-| Android lint | **0 errors, 16 warnings, 1 hint**（依赖新版本、Context 持有提示、UseKtx、exact alarm API 提示等） |
-| 三套 AVD instrumented | API36：core:data 39/39 + app 1/1；API37：39/39 + 1/1（单独重跑通过）；API36-16KB（page=16384）：39/39 + 1/1 |
-| 16 KB 静态门禁 / zipalign | PASS（8 native）/ Verification successful |
-| Debug APK | `1.1.0` (versionCode 4)，45,741,802 字节，SHA-256 `67AC9021F4D5E3D2FA391C4C21976D6868A62D98C6B986EA940372EBB4312425` |
+| Debug APK | `1.2.0` (versionCode 5)，**46,765,089 字节**，SHA-256 `4727684A…780F7`（含 P1-A 改动；原基线 `d9b5440` APK 为 46,409,537 字节） |
 
-详细记录、模拟器手工验收和未验证边界见 `docs/evidence/1.1-验证记录.md`；模拟器手工验收仅在 API36 上执行，最终代码的自动化矩阵三台都通过。
-GitHub Actions CI run **`51601953796`**（commit `61d3eb3`）已 **success**。
+**原基线 `d9b5440` 已验证项（历史，仍有效）**
+
+| 门禁 | 结果 |
+|---|---|
+| JVM 单元测试（原基线） | 748 / 748 通过 |
+| Debug APK（原基线） | 46,409,537 字节，SHA-256 `49E83978…6489` |
+| CI | Run `51912100726` success（`d9b5440`；P1-A 提交后需新 Run） |
+| 模拟器实测（2026-12-25） | API36 AVD 用真实免费模型 `xing4.1-preview` 跑通流式聊天与工具调用链路（详见 `docs/evidence/A02-模拟器实测-验证记录.md`） |
+| 真机验收（2026-12-26） | NX733J 最小闭环全部通过（见上节与 `docs/evidence/真机验收-验证记录.md`） |
 
 ## 模块结构
 
 ```text
 app/                单 Activity Compose UI、ViewModel、AppContainer、后台/记忆/Agent/备份/搜索接线
-core/model/         Capability、Settings、Diagnostic、SecretStore、DataClass/RiskLevel
+core/model/         Capability、Settings、Diagnostic、SecretStore、DataClass/RiskLevel、connector/inbox/persona/parcel 骨架
 core/privacy/       SecretScanner、诊断属性策略、EgressGateway、payload 校验
 core/ai/            Chat/Embedding 客户端、预算/费用、向量数学、Provider 配置
-core/data/          Room v5、SQLCipher、DAO、仓储、迁移、instrumented 测试
+core/data/          Room v7、SQLCipher、DAO、仓储、迁移、instrumented 测试
 core/memory/        记忆纯逻辑（校验/去重/冲突/修订/排序/经验策略）
 core/agent/         任务/计划/策略/审批/工具/幂等/技能 DSL/工作流/安全内核
 core/brief/         简报、勿扰、主动服务阈值纯逻辑
@@ -104,20 +154,25 @@ $env:ANDROID_SERIAL = "emulator-5554"
 
 首次克隆后启用本地钩子：`git config core.hooksPath .githooks`。本机 AVD：`zhuli_api36`、`zhuli_api37`、`zhuli_api36_16k`。
 
-## 明确未验证 / 未做（真机验收请重点看）
+## 明确未验证 / 未做（发布前重点看）
 
-- 未使用真实模型 API 验收本轮 API 简报、聊天联网搜索；API 简报的成功路径、Prompt/降级有 JVM 测试，模拟器只验证了本地降级。
-- 模拟器外部网络在开发环境受限；搜索/网页实测借助临时本地 HTTP 代理（宿主机联网）完成：API36 实测搜索 6 条结果（Bing/百度/360）与 example.com 156 字阅读；宿主机 JVM 也实测 Bing 返回 DeepSeek 结果（5 条）。未改产品网络实现（只修复搜索在 Android 主线程同步请求的问题）。
-- DuckDuckGo/Lite、Yahoo、Brave、Mojeek、SearXNG 在当前网络不可用（超时/403）；解析器有 fixture 测试但未真实可用验证，可能随网站改版漂移。
-- 来源同步有数据路径只做了编译与空日历「没有新数据」验证；未在模拟器插入联系人/通话/日历数据做非空同步验收。App 使用情况/通知监听特殊权限未逐项在系统页开启后验证采集。
-- 图片/录音/视频理解、语音输入未做（本轮用户明确取消）。
-- 数据源「允许云端处理」开关与后台/聊天注入已强校验；但真实后台 WorkManager 周期执行仍可能受系统调度影响，未等待周期验证。
-- 真实备份恢复、Agent 日历/闹钟副作用、审批跨进程恢复、健康 Connect 仍为既有边界/ stub。
-- 没有 Robolectric；未在真机（努比亚 Z70 Ultra / 星云 OS）验证。CI 只跑 JVM/lint/构建，不包含模拟器测试。
+- **Release 未做**：无正式签名、无 Release 构建、无 GitHub Release；当前只有 Debug APK。
+- **真机专项未做**：NX733J 只验证了最小闭环；厂商后台保活、耗电、覆盖升级全套、16KB page-size 真机、长期运行未验。
+- **Embedding 向量索引**：当前 Provider（`xing4.1-preview`）不支持 Embedding，检索走关键词降级兜底；语义检索需支持 Embedding 的 Provider（外部凭据）。
+- **后台可靠性（P1-A，代码完成+自动化验证通过）**：R-01~R-05 已落地（772 JVM / NX733J instrumented / lint 0 error，见 `docs/evidence/P1-A-验证记录.md`）；**仍未做**：真实 WorkManager 周期触发、系统杀进程恢复、预算耗尽、撤权真机手工矩阵；MEMORY_MAINTENANCE/BACKUP 未实现（若入队保持 PAUSED/HANDLER_NOT_REGISTERED）；分享 sourceKey 幂等（E-8）未修。P1-A 改动在工作区待提交。
+- **P1-B 未开始**：Chat 记忆策略 fail-closed（R-06）、WebPageReader DNS 实际连接目标校验（R-09）、来源删除级联（方案 P1-B 项）等隐私与数据生命周期专项未做。
+- **聊天写入预览卡**：写操作审批已在 Agent 工作台达标（A11 Agent 侧），聊天内预览+批准未接（P2）。
+- **备份恢复端到端**：加密容器/导出/预览/恢复代码存在；错误口令、损坏文件、恢复中断、恢复后重建任务与提醒未实测。
+- **非空来源同步**：日历/联系人/通话等读取器已接入 SourceSyncService，但未在设备插入真实数据做非空同步验收；特殊权限逐项开启后采集未验。
+- **DuckDuckGo/Lite、Yahoo、Brave、Mojeek、SearXNG** 在开发网络不可用（超时/403）；解析器有 fixture 测试但未真实可用验证。
+- **通知采集白名单**已实测 19 个应用（API36），但撤权后停止采集的验证未做。
+- 没有 Robolectric；模拟器自动化矩阵未纳入 CI（CI 只跑 JVM/lint/构建）。
 
 ## 相关文档
 
-- `docs/evidence/1.1-验证记录.md`（本轮）
-- `docs/evidence/1.0-验证记录.md`、`A0-验证记录.md`、`A1-验证记录.md`
-- `docs/plans/编写进度.md`、`docs/plans/1.0-全模块实施蓝图.md`
-- `docs/adr/ADR-001..004`
+- 总方案：`docs/plans/zhuli_个人助理_成熟产品标准_总体建设方案_V2.0.md`
+- 任务追踪：`docs/implementation/目标态任务追踪.md`
+- 验收指标：`docs/implementation/验收指标对照_A1-A43.md`
+- B0 差距快照：`docs/implementation/当前实现差距清单.md`（历史基线 5b499ae，当前状态以追踪表为准）
+- 验证证据：`docs/evidence/P1-A-验证记录.md`（P1-A，本轮）、`真机验收-验证记录.md`、`A02-模拟器实测-验证记录.md`、`B1..B8-验证记录.md`、`A04/A08/A15/A18/A20/A28/A33/A35/A36/A38/A39/A40/A41/A42-验证记录.md`
+- 历史：`docs/evidence/1.0-验证记录.md`、`1.1-验证记录.md`、`docs/plans/编写进度.md`（编写阶段日志）、`docs/adr/ADR-001..004`

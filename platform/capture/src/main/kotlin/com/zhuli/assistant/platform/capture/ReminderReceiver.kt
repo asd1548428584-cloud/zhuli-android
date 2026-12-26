@@ -16,7 +16,10 @@ import androidx.core.app.NotificationCompat
  * - POST_NOTIFICATIONS 未授权时安全捕获 SecurityException（Android 13+）；
  * - 点击打开宿主 App：用 packageManager.getLaunchIntentForPackage，不引用 app 类；
  * - 不访问网络；
- * - B4：展示结果通过 [CaptureRuntime.onReminderDelivered] 回调给 app 回写 FIRED。
+ * - B4：展示结果通过 [CaptureRuntime.onReminderDelivered]（String ID）回调给 app 回写 FIRED。
+ *
+ * ID 兼容（R-05）：新调度写入字符串 extra；升级前注册的旧闹钟把 Long 存在同一 extra 键下，
+ * [readReminderId] 按“字符串 → 旧 Long → data URI”顺序读取，保证历史提醒仍能回写正确 ID。
  */
 class ReminderReceiver : BroadcastReceiver() {
 
@@ -26,7 +29,8 @@ class ReminderReceiver : BroadcastReceiver() {
                 ?.take(MAX_TITLE_LEN)
                 .orEmpty()
                 .ifEmpty { "提醒" }
-            val reminderId = intent.getLongExtra(ReminderScheduler.EXTRA_REMINDER_ID, System.currentTimeMillis())
+            val reminderId = readReminderId(intent)
+            if (reminderId.isEmpty()) return
             val shown = show(context, title, reminderId)
             CaptureRuntime.onReminderDelivered?.invoke(reminderId, shown)
         } catch (_: Throwable) {
@@ -34,8 +38,24 @@ class ReminderReceiver : BroadcastReceiver() {
         }
     }
 
-    /** 展示通知；返回是否成功展示（决定是否回写 FIRED）。 */
-    private fun show(context: Context, title: String, reminderId: Long): Boolean {
+    /**
+     * 读出稳定字符串 ID：
+     * 1. 新调度写入的字符串 extra；
+     * 2. 旧版本写入的 Long extra（同键，Bundle 类型不匹配时安全返回默认值）；
+     * 3. Intent data 的最后一段（zhuli://reminder/<id>）。
+     */
+    private fun readReminderId(intent: Intent): String {
+        intent.getStringExtra(ReminderScheduler.EXTRA_REMINDER_ID)
+            ?.takeIf { it.isNotBlank() }
+            ?.let { return it }
+        // 升级前注册的闹钟：Long 存于同一 extra 键；类型不匹配时 getLongExtra 返回默认值。
+        val legacyLong = intent.getLongExtra(ReminderScheduler.EXTRA_REMINDER_ID, LEGACY_LONG_MISSING)
+        if (legacyLong >= 0L) return legacyLong.toString()
+        return intent.data?.lastPathSegment?.takeIf { it.isNotBlank() }.orEmpty()
+    }
+
+    /** 展示通知；返回是否成功展示（决定是否回写 FIRED）。通知 ID 与 requestCode 同规则派生。 */
+    private fun show(context: Context, title: String, reminderId: String): Boolean {
         val channelId = CHANNEL_ID
         val manager = context.getSystemService(NotificationManager::class.java) ?: return false
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && manager.getNotificationChannel(channelId) == null) {
@@ -48,6 +68,7 @@ class ReminderReceiver : BroadcastReceiver() {
             )
         }
 
+        val notificationId = ReminderScheduler.requestCodeFor(reminderId)
         val launchIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)
         val builder = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
@@ -60,7 +81,7 @@ class ReminderReceiver : BroadcastReceiver() {
             builder.setContentIntent(
                 PendingIntent.getActivity(
                     context,
-                    reminderId.toInt(),
+                    notificationId,
                     launchIntent,
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                 ),
@@ -68,7 +89,7 @@ class ReminderReceiver : BroadcastReceiver() {
         }
 
         return try {
-            manager.notify(reminderId.toInt(), builder.build())
+            manager.notify(notificationId, builder.build())
             true
         } catch (_: SecurityException) {
             // POST_NOTIFICATIONS 未授权：安全降级，不崩溃，视为未展示。
@@ -79,5 +100,8 @@ class ReminderReceiver : BroadcastReceiver() {
     companion object {
         const val CHANNEL_ID = "zhuli_reminders"
         const val MAX_TITLE_LEN = 40
+
+        /** 旧 Long extra 缺失哨兵（真实提醒 ID 均为非负 epoch 系数值）。 */
+        private const val LEGACY_LONG_MISSING = -1L
     }
 }

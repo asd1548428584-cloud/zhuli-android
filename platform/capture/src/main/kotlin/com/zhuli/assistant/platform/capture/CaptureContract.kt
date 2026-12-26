@@ -126,9 +126,12 @@ object CaptureRuntime {
     @Volatile
     var onBoot: (() -> Unit)? = null
 
-    /** 提醒到达回调（app 注册：成功展示通知后回写 FIRED）。参数：reminderId、是否成功展示。 */
+    /**
+     * 提醒到达回调（app 注册：成功展示通知后回写 FIRED）。
+     * 参数：稳定字符串 reminderId（rem-<uuid> 或历史数字字符串）、是否成功展示。
+     */
     @Volatile
-    var onReminderDelivered: ((Long, Boolean) -> Unit)? = null
+    var onReminderDelivered: ((String, Boolean) -> Unit)? = null
 
     /**
      * 安装采集配置（app 在 Application.onCreate 调用）。
@@ -141,7 +144,7 @@ object CaptureRuntime {
         sourceEnabled: (CaptureSourceType) -> Boolean = { false },
         packageAllowed: (String) -> Boolean = { DefaultPackageAllowlist.isAllowed(it) },
         onBoot: (() -> Unit)? = null,
-        onReminderDelivered: ((Long, Boolean) -> Unit)? = null,
+        onReminderDelivered: ((String, Boolean) -> Unit)? = null,
     ) {
         this.sink = sink
         this.isSourceEnabled = sourceEnabled

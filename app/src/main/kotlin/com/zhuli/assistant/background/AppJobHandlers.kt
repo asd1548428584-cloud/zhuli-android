@@ -155,30 +155,83 @@ object AppJobHandlers {
         ): BackgroundRuntime.JobResult {
             val handle = (container.bootstrap() as? AppContainer.BootOutcome.Ready)?.handle
                 ?: return BackgroundRuntime.JobResult.RetryWait("BOOTSTRAP_NOT_READY")
-            reporter.report(0, 1, null)
             val service = BriefService()
             val kind = if (weekly) BriefKind.WEEKLY else BriefKind.DAILY
             // 本地模板生成（不调用模型、不编造数字）；AI 润色在用户手动触发路径。
-            val text = service.composeLocal(kind, service.collect(kind, handle))
-            runCatching {
-                val store = BriefHistoryStore(
-                    java.io.File(container.filesDir(), "brief-history.json"),
-                    BriefHistoryCrypto.loadOrCreateKey(container.secretStore),
-                )
-                store.append(
-                    BriefHistoryEntry(
-                        kind = if (weekly) "WEEKLY" else "DAILY",
-                        text = text,
-                        source = BriefSource.LOCAL_FALLBACK.name,
-                        label = "定时生成（本地模板）",
-                        createdAt = System.currentTimeMillis(),
-                    ),
-                )
-            }
-            reporter.report(1, 1, null)
-            return BackgroundRuntime.JobResult.Success
+            // 生成/落盘/完成三段分离交给 [runBriefJob]：只有 append 真正成功才返回 Success。
+            return runBriefJob(
+                weekly = weekly,
+                compose = { service.composeLocal(kind, service.collect(kind, handle)) },
+                appendHistory = defaultBriefHistoryAppend(container),
+                reporter = reporter,
+            )
         }
     }
 
     const val EMBEDDING_MODEL_ID: String = "embedding.model_id"
+
+    /** 定时简报固定错误码：本地生成失败（不含正文/路径/异常 message）。 */
+    const val BRIEF_GENERATE_FAILED: String = "BRIEF_GENERATE_FAILED"
+
+    /** 定时简报固定错误码：加密历史落盘失败（append/加密/写盘任何异常都映射到这里，不得假成功）。 */
+    const val BRIEF_HISTORY_WRITE_FAILED: String = "BRIEF_HISTORY_WRITE_FAILED"
+
+    /**
+     * 生产默认落盘：filesDir()/brief-history.json + BriefHistoryCrypto 设备密钥（AES-GCM）。
+     * 生产路径与密钥逻辑不因注入而改变；单测可传入自己的 append 函数覆盖。
+     */
+    internal fun defaultBriefHistoryAppend(
+        container: AppContainer,
+    ): suspend (BriefHistoryEntry) -> Unit = { entry ->
+        BriefHistoryStore(
+            java.io.File(container.filesDir(), "brief-history.json"),
+            BriefHistoryCrypto.loadOrCreateKey(container.secretStore),
+        ).append(entry)
+    }
+
+    /**
+     * 定时简报 job 执行体（三段分离，便于 JVM 单测注入）：
+     * 1) 生成：本地模板文本（不调用模型、不编造数字）；
+     * 2) 加密历史落盘：只有 append 真正成功才允许 Success；
+     * 3) 完成：写终态（Success / 固定错误码）。
+     *
+     * 生成或落盘任何异常都映射为固定错误码，绝不吞掉后假成功；
+     * 错误码不含正文、路径或异常 message，可安全诊断。
+     */
+    internal suspend fun runBriefJob(
+        weekly: Boolean,
+        compose: suspend () -> String,
+        appendHistory: suspend (BriefHistoryEntry) -> Unit,
+        reporter: BackgroundRuntime.JobProgressReporter,
+    ): BackgroundRuntime.JobResult {
+        reporter.report(0, 1, null)
+
+        // 阶段 1：生成本地文本；失败返回固定码，不进入落盘阶段。
+        val text = runCatching { compose() }.getOrNull()
+            ?: return BackgroundRuntime.JobResult.RetryWait(BRIEF_GENERATE_FAILED)
+
+        // 阶段 2：加密历史落盘（append/加密/写盘任何异常都视为失败，不吞掉）。
+        val entry = BriefHistoryEntry(
+            kind = if (weekly) "WEEKLY" else "DAILY",
+            text = text,
+            source = BriefSource.LOCAL_FALLBACK.name,
+            label = "定时生成（本地模板）",
+            createdAt = System.currentTimeMillis(),
+        )
+        val appended = try {
+            appendHistory(entry)
+            true
+        } catch (_: Exception) {
+            false
+        }
+
+        reporter.report(1, 1, null)
+
+        // 阶段 3：只有 append 真正成功才 Success；否则固定错误码（不带正文/路径/异常信息）。
+        return if (appended) {
+            BackgroundRuntime.JobResult.Success
+        } else {
+            BackgroundRuntime.JobResult.RetryWait(BRIEF_HISTORY_WRITE_FAILED)
+        }
+    }
 }

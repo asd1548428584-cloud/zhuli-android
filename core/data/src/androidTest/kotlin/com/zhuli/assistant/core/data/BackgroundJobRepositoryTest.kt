@@ -8,6 +8,7 @@ import com.google.common.truth.Truth.assertThat
 import com.zhuli.assistant.core.data.db.ZhuliDatabase
 import com.zhuli.assistant.core.data.repository.BackgroundJobInput
 import com.zhuli.assistant.core.data.repository.BackgroundJobRepository
+import com.zhuli.assistant.core.data.repository.JobLease
 import com.zhuli.assistant.core.data.repository.JobStatus
 import com.zhuli.assistant.core.data.repository.JobType
 import kotlinx.coroutines.runBlocking
@@ -52,31 +53,46 @@ class BackgroundJobRepositoryTest {
         val id = repo.enqueue(
             BackgroundJobInput(jobType = JobType.BATCH_ANALYZE, notBefore = 0L),
         )!!
-        assertThat(repo.claim(id, "worker-a")).isTrue()
+        val lease = repo.claim(id, "worker-a")
+        assertThat(lease).isNotNull()
+        assertThat(lease!!.jobId).isEqualTo(id)
+        assertThat(lease.owner).isEqualTo("worker-a")
+        // attempt 是 claim 后递增完成的值。
+        assertThat(lease.attempt).isEqualTo(1)
         assertThat(repo.get(id)?.status).isEqualTo(JobStatus.RUNNING)
-        assertThat(repo.claim(id, "worker-b")).isFalse()
+        assertThat(repo.claim(id, "worker-b")).isNull()
     }
 
     @Test
-    fun heartbeatUpdatesProgress() = runBlocking {
+    fun heartbeatUpdatesProgressAndExtendsLease() = runBlocking {
         val id = repo.enqueue(
             BackgroundJobInput(jobType = JobType.BATCH_ANALYZE, notBefore = 0L, progressTotal = 10),
         )!!
-        repo.claim(id, "worker-a")
-        assertThat(repo.heartbeat(id, 3, 10, "cursor-3")).isTrue()
+        val lease = repo.claim(id, "worker-a")!!
+        val claimed = repo.get(id)!!
+        assertThat(claimed.leaseExpiresAt).isEqualTo(1_000L + 60_000L)
+        assertThat(repo.heartbeat(lease, 3, 10, "cursor-3")).isTrue()
         val job = repo.get(id)!!
         assertThat(job.progressCurrent).isEqualTo(3)
         assertThat(job.nextCursor).isEqualTo("cursor-3")
+        // 心跳把租期延长到 now+ttl（now=1000，ttl=60000）。
+        assertThat(job.leaseExpiresAt).isEqualTo(61_000L)
+        assertThat(job.leaseOwner).isEqualTo("worker-a")
     }
 
     @Test
-    fun completeMarksSucceeded() = runBlocking {
+    fun completeMarksSucceededWithLease() = runBlocking {
         val id = repo.enqueue(
             BackgroundJobInput(jobType = JobType.BATCH_ANALYZE, notBefore = 0L),
         )!!
-        repo.claim(id, "worker-a")
-        assertThat(repo.complete(id)).isTrue()
-        assertThat(repo.get(id)?.status).isEqualTo(JobStatus.SUCCEEDED)
+        val lease = repo.claim(id, "worker-a")!!
+        assertThat(repo.complete(lease)).isTrue()
+        val job = repo.get(id)!!
+        assertThat(job.status).isEqualTo(JobStatus.SUCCEEDED)
+        assertThat(job.leaseOwner).isNull()
+        assertThat(job.leaseExpiresAt).isNull()
+        // 终态后旧租约写回必须失败。
+        assertThat(repo.complete(lease)).isFalse()
     }
 
     @Test
@@ -84,10 +100,12 @@ class BackgroundJobRepositoryTest {
         val id = repo.enqueue(
             BackgroundJobInput(jobType = JobType.BATCH_ANALYZE, notBefore = 0L, maxAttempts = 1),
         )!!
-        repo.claim(id, "worker-a")
-        assertThat(repo.fail(id, "NETWORK_ERROR")).isTrue()
-        assertThat(repo.get(id)?.status).isEqualTo(JobStatus.FAILED)
-        assertThat(repo.get(id)?.lastErrorCode).isEqualTo("NETWORK_ERROR")
+        val lease = repo.claim(id, "worker-a")!!
+        assertThat(repo.fail(lease, "NETWORK_ERROR")).isTrue()
+        val job = repo.get(id)!!
+        assertThat(job.status).isEqualTo(JobStatus.FAILED)
+        assertThat(job.lastErrorCode).isEqualTo("NETWORK_ERROR")
+        assertThat(job.finishedAt).isNotNull()
     }
 
     @Test
@@ -97,13 +115,11 @@ class BackgroundJobRepositoryTest {
         )!!
         assertThat(repo.pause(id, "user paused")).isTrue()
         assertThat(repo.get(id)?.status).isEqualTo(JobStatus.PAUSED)
-        assertThat(resumeJob(id)).isTrue()
+        assertThat(repo.resume(id)).isTrue()
         assertThat(repo.get(id)?.status).isEqualTo(JobStatus.PENDING)
         assertThat(repo.cancel(id)).isTrue()
         assertThat(repo.get(id)?.status).isEqualTo(JobStatus.CANCELLED)
     }
-
-    private suspend fun resumeJob(id: String): Boolean = repo.resume(id)
 
     @Test
     fun reclaimExpiredLeasesReturnsRunningJobs() = runBlocking {
@@ -115,7 +131,10 @@ class BackgroundJobRepositoryTest {
         val reclaimer = BackgroundJobRepository(db.backgroundJobDao(), clock = { 1_000_000L })
         val reclaimed = reclaimer.reclaimExpiredLeases()
         assertThat(reclaimed).isEqualTo(1)
-        assertThat(repo.get(id)?.status).isEqualTo(JobStatus.RETRY_WAIT)
+        val job = repo.get(id)!!
+        assertThat(job.status).isEqualTo(JobStatus.RETRY_WAIT)
+        assertThat(job.leaseOwner).isNull()
+        assertThat(job.leaseExpiresAt).isNull()
     }
 
     @Test

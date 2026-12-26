@@ -43,16 +43,37 @@ data class BackgroundJobInput(
 )
 
 /**
+ * 后台任务租约句柄（R-01 fencing token）：[claim] 成功后返回。
+ *
+ * Worker 的 heartbeat/complete/retryWait/fail 必须携带本句柄；DAO 按
+ * status=RUNNING + leaseOwner + attemptCount 三条件匹配后才生效。租约过期被回收、
+ * 任务被新 Worker 重新领取后 attemptCount 已递增，旧 Worker 的迟到写回必然失败。
+ *
+ * @param jobId 任务 id
+ * @param owner 领取时的租约持有者（workerId）
+ * @param attempt claim 后递增完成的 attemptCount（fencing token）
+ */
+data class JobLease(
+    val jobId: String,
+    val owner: String,
+    val attempt: Int,
+)
+
+/**
  * 后台任务持久化（§10.2）。数据库记录是任务事实源；领取/心跳/完成都是原子条件更新，
  * 防止并发 Worker 重复处理。dedupeKey 幂等（重复入队返回 null）。
+ *
+ * R-01：租约内写回（heartbeat/complete/retryWait/fail）一律按 [JobLease] 的
+ * owner+attemptCount 条件更新，旧 Worker 迟到写回失败；pause/cancel 为管理员式按 id 操作。
  */
 class BackgroundJobRepository(
     private val dao: BackgroundJobDao,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     suspend fun enqueue(input: BackgroundJobInput): String? = try {
-        if (input.dedupeKey != null) {
-            val existing = dao.getByDedupeKey(input.dedupeKey!!)
+        val dedupeKey = input.dedupeKey
+        if (dedupeKey != null) {
+            val existing = dao.getByDedupeKey(dedupeKey)
             if (existing != null) return null
         }
         val now = clock()
@@ -101,38 +122,77 @@ class BackgroundJobRepository(
         emptyList()
     }
 
-    /** 原子领取：仅当 PENDING/RETRY_WAIT 且租约过期（或无租约）时成功。 */
-    suspend fun claim(id: String, owner: String, leaseTtlMillis: Long = 60_000L, now: Long = clock()): Boolean = try {
-        dao.claim(id, owner, now + leaseTtlMillis, now) > 0
+    /**
+     * 原子领取：仅当 PENDING/RETRY_WAIT 且租约过期（或无租约）时成功。
+     * 成功返回 [JobLease]（attempt 为 claim 后递增完成的 attemptCount）；失败返回 null。
+     */
+    suspend fun claim(id: String, owner: String, leaseTtlMillis: Long = 60_000L, now: Long = clock()): JobLease? = try {
+        if (dao.claim(id, owner, now + leaseTtlMillis, now) == 0) {
+            null
+        } else {
+            val claimed = dao.get(id)
+            if (claimed == null) {
+                null
+            } else {
+                JobLease(jobId = id, owner = owner, attempt = claimed.attemptCount)
+            }
+        }
+    } catch (_: Exception) {
+        null
+    }
+
+    /**
+     * 心跳（Fencing）：写进度/游标并把租期延长到 now+leaseTtlMillis。
+     * 仅当任务仍 RUNNING 且 leaseOwner+attemptCount 与 [lease] 匹配时生效，否则返回 false。
+     */
+    suspend fun heartbeat(
+        lease: JobLease,
+        current: Int,
+        total: Int,
+        cursor: String? = null,
+        leaseTtlMillis: Long = 60_000L,
+        now: Long = clock(),
+    ): Boolean = try {
+        dao.heartbeat(lease.jobId, lease.owner, lease.attempt, current, total, cursor, now + leaseTtlMillis) > 0
     } catch (_: Exception) {
         false
     }
 
-    suspend fun heartbeat(id: String, current: Int, total: Int, cursor: String? = null): Boolean = try {
-        dao.heartbeat(id, current, total, cursor) > 0
+    /** 完成（Fencing）：仅当本代租约仍持有任务时置 SUCCEEDED。 */
+    suspend fun complete(lease: JobLease, now: Long = clock()): Boolean = try {
+        dao.complete(lease.jobId, lease.owner, lease.attempt, now) > 0
     } catch (_: Exception) {
         false
     }
 
-    suspend fun complete(id: String): Boolean = try {
-        dao.complete(id, clock()) > 0
+    /** 重试等待（Fencing）：仅当本代租约仍持有任务时置 RETRY_WAIT。 */
+    suspend fun retryWait(lease: JobLease, code: String?, now: Long = clock()): Boolean = try {
+        dao.retryWait(lease.jobId, lease.owner, lease.attempt, code, now) > 0
     } catch (_: Exception) {
         false
     }
 
-    suspend fun retryWait(id: String, code: String?): Boolean = try {
-        dao.retryWait(id, code, clock()) > 0
+    /**
+     * 失败（Fencing）：仅当本代租约仍持有任务且 attemptCount >= maxAttempts 时置 FAILED；
+     * 未达上限返回 false（调用方应改走 retryWait，等下一轮 claim 消耗尝试次数）。
+     */
+    suspend fun fail(lease: JobLease, code: String?, now: Long = clock()): Boolean = try {
+        dao.fail(lease.jobId, lease.owner, lease.attempt, code, now) > 0
     } catch (_: Exception) {
         false
     }
 
-    /** 失败：仅当 RUNNING/RETRY_WAIT 且已达最大尝试次数时置 FAILED。 */
-    suspend fun fail(id: String, code: String?): Boolean = try {
-        dao.fail(id, code, clock()) > 0
+    /**
+     * 暂停（Fencing）：仅当本代租约仍持有 RUNNING 任务时置 PAUSED 并清空租约。
+     * 旧 Worker 失去租约后的迟到 pause 返回 false；无租约的管理员式暂停见 [pause]。
+     */
+    suspend fun pause(lease: JobLease, reason: String?): Boolean = try {
+        dao.pause(lease.jobId, lease.owner, lease.attempt, reason) > 0
     } catch (_: Exception) {
         false
     }
 
+    /** 管理员式按 id 暂停（无需租约；供测试/人工操作使用，不校验 lease）。 */
     suspend fun pause(id: String, reason: String?): Boolean = try {
         dao.pause(id, reason) > 0
     } catch (_: Exception) {

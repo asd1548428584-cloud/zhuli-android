@@ -6,6 +6,8 @@ import android.net.NetworkCapabilities
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.zhuli.assistant.ZhuliApplication
+import com.zhuli.assistant.capability.AiCapabilityProvider
+import com.zhuli.assistant.capability.BackgroundCapabilityProvider
 import com.zhuli.assistant.di.AppContainer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -31,7 +33,7 @@ class ZhuliBackgroundWorker(context: Context, params: WorkerParameters) : Corout
                 BackgroundRuntime.processDueJobs(
                     handle = outcome.handle,
                     workerId = "wm-${runAttemptCount}",
-                    eligibility = DefaultEligibilityProbe.probe(applicationContext),
+                    eligibility = DefaultEligibilityProbe.probe(applicationContext, outcome.handle),
                 )
                 Result.success()
             }
@@ -44,21 +46,37 @@ class ZhuliBackgroundWorker(context: Context, params: WorkerParameters) : Corout
 }
 
 /**
- * 资格探测（Android 侧）：只探测网络事实；用户暂停/预算暂停/权限撤销
- * 需要从设置层接入（lead 接线 background.* 设置后替换这里的 false 默认值）。
+ * 资格探测（Android 侧）：网络、用户后台开关、真实预算用量与来源云端授权。
+ * 只负责收集事实；判定逻辑在纯函数 [BackgroundEligibilityProbe.fromFacts]。
  */
 internal object DefaultEligibilityProbe {
-    fun probe(context: Context): BackgroundEligibility {
+    suspend fun probe(context: Context, handle: AppContainer.Bootstrapped): BackgroundEligibility {
         val networkAvailable = runCatching {
             val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
             val active = cm?.getActiveNetwork() ?: return@runCatching false
             cm.getNetworkCapabilities(active)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
         }.getOrDefault(false)
-        return BackgroundEligibility(
+        val backgroundEnabled = runCatching {
+            handle.settings.read(BackgroundCapabilityProvider.ENABLED_ID)?.toBooleanStrictOrNull() ?: true
+        }.getOrDefault(false)
+        val dailyLimit = runCatching {
+            handle.settings.read(AiCapabilityProvider.DAILY_LIMIT_ID)?.toLongOrNull() ?: 0L
+        }.getOrDefault(0L)
+        val monthlyLimit = runCatching {
+            handle.settings.read(AiCapabilityProvider.MONTHLY_LIMIT_ID)?.toLongOrNull() ?: 0L
+        }.getOrDefault(0L)
+        val usage = handle.usage.summary()
+        val hasCloudAllowedSource = runCatching {
+            handle.dataSourceConfig.all().any { it.enabled && it.allowApiProcessing }
+        }.getOrDefault(false)
+        return BackgroundEligibilityProbe.fromFacts(
             networkAvailable = networkAvailable,
-            budgetPaused = false,
-            permissionRevoked = false,
-            userPaused = false,
+            backgroundEnabled = backgroundEnabled,
+            dailyLimitMicros = dailyLimit,
+            monthlyLimitMicros = monthlyLimit,
+            spentTodayMicros = usage.todayCostMicros,
+            spentThisMonthMicros = usage.monthCostMicros,
+            hasCloudAllowedSource = hasCloudAllowedSource,
         )
     }
 }

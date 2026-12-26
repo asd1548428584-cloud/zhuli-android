@@ -23,8 +23,20 @@ class MainNavigationTest {
 
         composeRule.onNodeWithTag("tab_workbench").performClick()
         composeRule.waitUntil(timeoutMillis = 20_000) {
+            composeRule.onAllNodesWithTag("screen_workbench").fetchSemanticsNodes().isNotEmpty()
+        }
+        // 首次启动要打开 SQLCipher/Keystore，先等 booting 卡消失再滚动。
+        composeRule.waitUntil(timeoutMillis = 60_000) {
+            composeRule.onAllNodesWithTag("workbench_booting").fetchSemanticsNodes().isEmpty()
+        }
+        // 计划页把 Agent 任务/审批前置，数据库状态卡不再保证首屏可见；先滚动到目标再等待。
+        composeRule.onNodeWithTag("screen_workbench")
+            .performScrollToNode(hasTestTag("workbench_db_status"))
+        composeRule.waitUntil(timeoutMillis = 20_000) {
             composeRule.onAllNodesWithTag("workbench_db_status").fetchSemanticsNodes().isNotEmpty()
         }
+        composeRule.onNodeWithTag("screen_workbench")
+            .performScrollToNode(hasTestTag("write_probe_button"))
         composeRule.onNodeWithTag("write_probe_button").performClick()
         composeRule.waitUntil(timeoutMillis = 20_000) {
             composeRule.onAllNodesWithText("成功：LOCAL_PROBE", substring = true)

@@ -9,12 +9,12 @@ import com.zhuli.assistant.agent.descriptorListReminders
 import com.zhuli.assistant.core.agent.ToolDescriptor
 import com.zhuli.assistant.core.data.repository.ReminderRepository
 import com.zhuli.assistant.core.data.repository.ReminderRecord
+import com.zhuli.assistant.core.data.repository.newReminderId
 import com.zhuli.assistant.platform.capture.ReminderScheduler
 import com.zhuli.assistant.platform.capture.ScheduleResult
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.concurrent.atomic.AtomicLong
 
 /**
  * R0 list_reminders：只读列出本地提醒。
@@ -63,7 +63,7 @@ class CreateReminderTool(
     private val context: Context,
     private val reminderRepository: ReminderRepository,
     override val descriptor: ToolDescriptor = descriptorCreateReminder(),
-    private val idGenerator: () -> Long = { reminderIdSequence.incrementAndGet() },
+    private val idGenerator: () -> String = { newReminderId() },
 ) : AgentTool {
     override suspend fun execute(args: Map<String, String>): AgentToolResult {
         val title = args["title"]?.trim().orEmpty()
@@ -77,11 +77,12 @@ class CreateReminderTool(
             return AgentToolResult(ok = false, summary = "提醒时间无效（需要 epoch 毫秒）", code = "INVALID_AT_TIME")
         }
         return try {
+            // R-05：稳定字符串 ID（rem-<uuid>），与 Repository / Scheduler / Receiver 全链路一致。
             val reminderId = idGenerator()
             val now = System.currentTimeMillis()
             reminderRepository.save(
                 ReminderRecord(
-                    id = reminderId.toString(),
+                    id = reminderId,
                     title = title,
                     body = body,
                     triggerAt = atEpochMillis,
@@ -95,13 +96,13 @@ class CreateReminderTool(
                 ),
             )
             // A28/A42：写入后回读校验，确认提醒确实持久化且触发时间一致。
-            val persisted = reminderRepository.get(reminderId.toString())
+            val persisted = reminderRepository.get(reminderId)
             if (persisted == null || persisted.triggerAt != atEpochMillis) {
                 return AgentToolResult(
                     ok = false,
                     summary = "提醒写入后回读校验失败（未持久化或时间不一致）",
                     code = "VERIFY_FAILED",
-                    externalReference = reminderId.toString(),
+                    externalReference = reminderId,
                 )
             }
             val result = ReminderScheduler(context).schedule(reminderId, atEpochMillis, title)
@@ -109,36 +110,31 @@ class CreateReminderTool(
                 ScheduleResult.SCHEDULED_EXACT -> AgentToolResult(
                     ok = true,
                     summary = "已创建提醒「$title」并按精确闹钟注册",
-                    externalReference = reminderId.toString(),
+                    externalReference = reminderId,
                 )
 
                 ScheduleResult.SCHEDULED_APPROXIMATE -> AgentToolResult(
                     ok = true,
                     summary = "已创建提醒「$title」；精确闹钟权限未授予，已降级为非精确闹钟（时间可能偏差数分钟）",
-                    externalReference = reminderId.toString(),
+                    externalReference = reminderId,
                 )
 
                 ScheduleResult.DENIED_EXACT -> AgentToolResult(
                     ok = false,
                     summary = "提醒已保存，但闹钟注册被系统拒绝",
                     code = "ALARM_DENIED",
-                    externalReference = reminderId.toString(),
+                    externalReference = reminderId,
                 )
 
                 ScheduleResult.REJECTED_TOO_EARLY -> AgentToolResult(
                     ok = false,
                     summary = "提醒时间过早（早于当前 60 秒以上），未注册闹钟",
                     code = "REJECTED_TOO_EARLY",
-                    externalReference = reminderId.toString(),
+                    externalReference = reminderId,
                 )
             }
         } catch (_: Exception) {
             AgentToolResult(ok = false, summary = "创建提醒失败", code = "REMINDER_CREATE_FAILED")
         }
-    }
-
-    private companion object {
-        /** 单调 id 序列（进程内）；持久化以 reminder 表主键为准。 */
-        private val reminderIdSequence = AtomicLong(System.currentTimeMillis() % 1_000_000_000L)
     }
 }

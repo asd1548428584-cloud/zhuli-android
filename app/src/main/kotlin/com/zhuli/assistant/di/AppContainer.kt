@@ -3,6 +3,7 @@ package com.zhuli.assistant.di
 import android.content.Context
 import com.zhuli.assistant.capability.AiCapabilityProvider
 import com.zhuli.assistant.capability.AppearanceCapabilityProvider
+import com.zhuli.assistant.capability.BackgroundCapabilityProvider
 import com.zhuli.assistant.capability.PersonaCapabilityProvider
 import com.zhuli.assistant.core.ai.ChatModelClient
 import com.zhuli.assistant.core.ai.OpenAiCompatibleClient
@@ -159,11 +160,12 @@ class AppContainer(context: Context) {
             },
             onReminderDelivered = { reminderId, shown ->
                 // B4：提醒到达并成功展示后回写 FIRED；未展示则保持 PENDING 待人工/重试。
+                // R-05：reminderId 为稳定字符串 ID（rem-<uuid> 或历史数字字符串）。
                 if (shown) {
                     appScope.launch {
                         try {
                             val ready = (current() as? BootOutcome.Ready)?.handle ?: return@launch
-                            ReminderRepository(ready.database.reminderDao()).markFired(reminderId.toString())
+                            ReminderRepository(ready.database.reminderDao()).markFired(reminderId)
                             notifyDataChanged()
                         } catch (_: Exception) {
                             // 回写失败不影响通知已展示。
@@ -174,7 +176,10 @@ class AppContainer(context: Context) {
         )
     }
 
-    /** B4：开机重排未来提醒；仅处理可用 Long id（工具创建型）的提醒，避免 UUID id 无法映射闹钟。 */
+    /**
+     * B4：开机重排所有未来的 PENDING 提醒（AlarmManager 闹钟不跨重启保留）。
+     * R-05：不再过滤 Long id——UUID 型（rem-<uuid>）与历史数字型统一按字符串 ID 重排。
+     */
     private suspend fun rearmPendingReminders() {
         try {
             val ready = (current() as? BootOutcome.Ready)?.handle ?: return
@@ -184,8 +189,7 @@ class AppContainer(context: Context) {
             repo.list(ReminderStatus.PENDING)
                 .filter { it.triggerAt > now }
                 .forEach { reminder ->
-                    val alarmId = reminder.id.toLongOrNull() ?: return@forEach
-                    scheduler.schedule(alarmId, reminder.triggerAt, reminder.title)
+                    scheduler.schedule(reminder.id, reminder.triggerAt, reminder.title)
                 }
         } catch (_: Exception) {
             // 重排失败不影响开机流程。
@@ -231,6 +235,7 @@ class AppContainer(context: Context) {
     init {
         capabilityRegistry.register(AppearanceCapabilityProvider())
         capabilityRegistry.register(AiCapabilityProvider())
+        capabilityRegistry.register(BackgroundCapabilityProvider())
         capabilityRegistry.register(PersonaCapabilityProvider())
     }
 

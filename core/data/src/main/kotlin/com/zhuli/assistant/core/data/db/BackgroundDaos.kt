@@ -47,20 +47,57 @@ interface BackgroundJobDao {
     )
     suspend fun reclaimExpiredLeases(now: Long): Int
 
-    @Query("UPDATE background_job SET progressCurrent = :current, progressTotal = :total, nextCursor = :cursor WHERE id = :id AND status = 'RUNNING'")
-    suspend fun heartbeat(id: String, current: Int, total: Int, cursor: String?): Int
+    /**
+     * 心跳：同时写进度/游标并把租期延长到 :leaseExpiresAt。
+     * Fencing：仅当 id + status=RUNNING + leaseOwner + attemptCount 全部匹配（本代 Worker）才生效；
+     * 租约被回收并被新 Worker 重新领取后，attemptCount 已变化，旧 Worker 的迟到写回影响 0 行。
+     */
+    @Query(
+        "UPDATE background_job SET progressCurrent = :current, progressTotal = :total, nextCursor = :cursor, " +
+            "leaseExpiresAt = :leaseExpiresAt WHERE id = :jobId AND status = 'RUNNING' " +
+            "AND leaseOwner = :owner AND attemptCount = :attempt",
+    )
+    suspend fun heartbeat(jobId: String, owner: String, attempt: Int, current: Int, total: Int, cursor: String?, leaseExpiresAt: Long): Int
 
-    @Query("UPDATE background_job SET status = 'SUCCEEDED', finishedAt = :now, leaseOwner = NULL, leaseExpiresAt = NULL WHERE id = :id AND status = 'RUNNING'")
-    suspend fun complete(id: String, now: Long): Int
+    /** 完成（Fencing）：仅当本代租约仍持有任务时置 SUCCEEDED 并清空租约。 */
+    @Query(
+        "UPDATE background_job SET status = 'SUCCEEDED', finishedAt = :now, leaseOwner = NULL, leaseExpiresAt = NULL " +
+            "WHERE id = :jobId AND status = 'RUNNING' AND leaseOwner = :owner AND attemptCount = :attempt",
+    )
+    suspend fun complete(jobId: String, owner: String, attempt: Int, now: Long): Int
 
-    @Query("UPDATE background_job SET status = 'RETRY_WAIT', lastErrorCode = :code, lastErrorAt = :now, leaseOwner = NULL, leaseExpiresAt = NULL WHERE id = :id AND status = 'RUNNING'")
-    suspend fun retryWait(id: String, code: String?, now: Long): Int
+    /** 重试等待（Fencing）：仅当本代租约仍持有任务时置 RETRY_WAIT、清空租约并记录错误码。 */
+    @Query(
+        "UPDATE background_job SET status = 'RETRY_WAIT', lastErrorCode = :code, lastErrorAt = :now, " +
+            "leaseOwner = NULL, leaseExpiresAt = NULL WHERE id = :jobId AND status = 'RUNNING' " +
+            "AND leaseOwner = :owner AND attemptCount = :attempt",
+    )
+    suspend fun retryWait(jobId: String, owner: String, attempt: Int, code: String?, now: Long): Int
 
-    @Query("UPDATE background_job SET status = 'FAILED', lastErrorCode = :code, lastErrorAt = :now, finishedAt = :now, leaseOwner = NULL, leaseExpiresAt = NULL WHERE id = :id AND status IN ('RUNNING','RETRY_WAIT') AND attemptCount >= maxAttempts")
-    suspend fun fail(id: String, code: String?, now: Long): Int
+    /**
+     * 失败（Fencing）：仅当本代租约仍持有任务且已达最大尝试次数时置 FAILED；
+     * 未达上限返回 0（调用方应改走 retryWait）。RETRY_WAIT 无租约，不再允许无租约直转 FAILED。
+     */
+    @Query(
+        "UPDATE background_job SET status = 'FAILED', lastErrorCode = :code, lastErrorAt = :now, finishedAt = :now, " +
+            "leaseOwner = NULL, leaseExpiresAt = NULL WHERE id = :jobId AND status = 'RUNNING' " +
+            "AND leaseOwner = :owner AND attemptCount = :attempt AND attemptCount >= maxAttempts",
+    )
+    suspend fun fail(jobId: String, owner: String, attempt: Int, code: String?, now: Long): Int
 
     @Query("UPDATE background_job SET status = 'PAUSED', pausedReason = :reason, leaseOwner = NULL, leaseExpiresAt = NULL WHERE id = :id AND status IN ('PENDING','RETRY_WAIT','RUNNING')")
     suspend fun pause(id: String, reason: String?): Int
+
+    /**
+     * 暂停（Fencing）：仅当本代租约仍持有 RUNNING 任务时置 PAUSED 并清空租约。
+     * 旧 Worker 失去租约（回收后被新 Worker 领取）后的迟到 pause 影响 0 行；
+     * 无租约场景请走管理员式按 id 的 [pause]。
+     */
+    @Query(
+        "UPDATE background_job SET status = 'PAUSED', pausedReason = :reason, leaseOwner = NULL, leaseExpiresAt = NULL " +
+            "WHERE id = :jobId AND status = 'RUNNING' AND leaseOwner = :owner AND attemptCount = :attempt",
+    )
+    suspend fun pause(jobId: String, owner: String, attempt: Int, reason: String?): Int
 
     @Query("UPDATE background_job SET status = 'PENDING', pausedReason = NULL WHERE id = :id AND status = 'PAUSED'")
     suspend fun resume(id: String): Int

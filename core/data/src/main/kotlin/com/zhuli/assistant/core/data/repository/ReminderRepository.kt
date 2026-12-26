@@ -89,4 +89,11 @@ private fun ReminderEntity.toDomain() = ReminderRecord(
     externalRef = externalRef,
 )
 
-internal fun newReminderId(): String = UUID.randomUUID().toString()
+/**
+ * 新提醒的稳定字符串 ID：rem-<uuid>。
+ *
+ * 全链路（工具创建 → Repository → ReminderScheduler → ReminderReceiver → 回写 FIRED）
+ * 使用同一规则：跨重启唯一、非进程内计数器、可安全用于 zhuli://reminder/<id> 与 requestCode 派生。
+ * 历史提醒的数字字符串 ID 不受影响。
+ */
+fun newReminderId(): String = "rem-${UUID.randomUUID()}"

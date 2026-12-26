@@ -16,8 +16,8 @@ import java.util.concurrent.TimeUnit
  * 这里只保证“唯一 + 幂等 + 可重复调用”，真实节奏以数据库任务队列为准。
  *
  * 约束策略（保守）：
- * - 不设网络约束：维护/保留清理离线可跑；AI 类任务由 worker 内的资格判定
- *   断网挂起（WAIT_NETWORK），避免系统反复唤醒空转。
+ * - 不设网络约束：维护/保留清理离线可跑；需要网络的任务由 worker 内按 jobType
+ *   判定为 WAIT_NETWORK 且不领取，避免系统反复唤醒空转。
  * - 不设充电/电量约束（§10.4）：产品明确不要电量硬规则。
  *
  * 初始化：WorkManager 默认 auto-init（androidx.startup），无需改 Manifest。
