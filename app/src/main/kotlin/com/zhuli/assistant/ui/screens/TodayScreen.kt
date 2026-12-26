@@ -17,6 +17,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.zhuli.assistant.core.model.inbox.InboxChannel
+import com.zhuli.assistant.core.model.inbox.InboxProcessingStatus
 import com.zhuli.assistant.ui.AppUiState
 import com.zhuli.assistant.ui.AppViewModel
 import com.zhuli.assistant.ui.ParcelUi
@@ -127,7 +128,7 @@ private fun TodayRemindersCard(state: AppUiState) {
 @Composable
 private fun TodayInboxCard(state: AppUiState) {
     InfoCard(title = "信息箱", modifier = Modifier.testTag("today_inbox")) {
-        val timeline = state.sourceTimeline.sortedByDescending { it.occurredAt }.take(5)
+        val timeline = state.inboxItems.sortedByDescending { it.occurredAt }.take(5)
         if (timeline.isEmpty()) {
             EmptyState(message = "暂无采集来源")
         } else {
@@ -135,11 +136,11 @@ private fun TodayInboxCard(state: AppUiState) {
             timeline.forEach { item ->
                 Column {
                     Text(
-                        "${todayChannelLabel(item.channel)} · ${item.canonicalKey}",
+                        "${todayChannelLabel(item.channel)} · ${item.title}",
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     Text(
-                        "${formatter.format(Date(item.occurredAt))} · 共${item.evidenceCount}次/来源${item.evidenceSourceIds.size}个",
+                        "${formatter.format(Date(item.occurredAt))} · ${item.sourceCount} 个来源 / 共 ${item.evidenceCount} 次 · ${todayInboxStatusLabel(item.status)}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -147,6 +148,13 @@ private fun TodayInboxCard(state: AppUiState) {
             }
         }
     }
+}
+
+private fun todayInboxStatusLabel(status: InboxProcessingStatus): String = when (status) {
+    InboxProcessingStatus.PENDING -> "待处理"
+    InboxProcessingStatus.PROCESSED -> "已处理"
+    InboxProcessingStatus.FAILED -> "处理失败"
+    InboxProcessingStatus.IGNORED -> "已忽略"
 }
 
 @Composable

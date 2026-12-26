@@ -149,6 +149,9 @@ interface SourceDao {
     @Query("UPDATE source_record SET deletedAt = :deletedAt, contentText = '', title = NULL, metadataJson = NULL WHERE id = :id AND deletedAt IS NULL")
     suspend fun markDeleted(id: String, deletedAt: Long): Int
 
+    @Query("UPDATE source_record SET inboxState = :state WHERE id IN (:ids) AND deletedAt IS NULL")
+    suspend fun setInboxState(ids: List<String>, state: String): Int
+
     @Query("SELECT id FROM source_record WHERE deletedAt IS NOT NULL ORDER BY deletedAt DESC LIMIT :limit")
     suspend fun deletedSourceIds(limit: Int): List<String>
 

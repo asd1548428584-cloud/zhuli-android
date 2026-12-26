@@ -1,6 +1,9 @@
 package com.zhuli.assistant.ui.screens
 
+import android.content.Context
 import android.os.Build
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -13,22 +16,35 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.zhuli.assistant.BuildConfig
 import com.zhuli.assistant.core.model.capability.CapabilityRecord
 import com.zhuli.assistant.core.model.capability.CapabilityState
 import com.zhuli.assistant.core.model.diagnostics.DiagnosticEvent
-import com.zhuli.assistant.core.model.inbox.InboxAssembler
 import com.zhuli.assistant.core.model.inbox.InboxChannel
+import com.zhuli.assistant.core.model.inbox.InboxProcessingStatus
+import com.zhuli.assistant.inbox.InboxItemView
+import com.zhuli.assistant.inbox.InboxSourceView
 import com.zhuli.assistant.ui.AppUiState
 import com.zhuli.assistant.ui.AppViewModel
 import com.zhuli.assistant.ui.ProbeState
@@ -59,6 +75,11 @@ fun WorkbenchScreen(
     onCancel: (String) -> Unit = {},
     onRefresh: () -> Unit = {},
     onClearMessage: () -> Unit = {},
+    onInboxIgnore: (List<String>) -> Unit = {},
+    onInboxRestore: (List<String>) -> Unit = {},
+    onInboxReprocess: (List<String>, Context) -> Unit = { _, _ -> },
+    onInboxDelete: (String) -> Unit = {},
+    onInboxClearMessage: () -> Unit = {},
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize().testTag("screen_workbench"),
@@ -129,7 +150,16 @@ fun WorkbenchScreen(
                 item { UsageCard(state.usage) }
                 item { QueueStatusCard(state.workbench) }
                 item { HealthStatusCard(state) }
-                item { InboxOverviewCard(state) }
+                item {
+                    InboxOverviewCard(
+                        state = state,
+                        onIgnore = onInboxIgnore,
+                        onRestore = onInboxRestore,
+                        onReprocess = onInboxReprocess,
+                        onDelete = onInboxDelete,
+                        onClearMessage = onInboxClearMessage,
+                    )
+                }
                 item { AuditAndSourcesCard(state) }
                 item {
                     InfoCardText(
@@ -222,36 +252,317 @@ private fun HealthStatusCard(state: AppUiState) {
 }
 
 @Composable
-private fun InboxOverviewCard(state: AppUiState) {
-    InfoCard(title = "信息箱概览", modifier = Modifier.testTag("inbox_overview")) {
-        val timeline = state.sourceTimeline
-        if (timeline.isNotEmpty()) {
-            val formatter = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
-            timeline.take(10).forEach { item ->
-                val time = formatter.format(Date(item.occurredAt))
-                Text(
-                    "${inboxChannelLabel(item.channel)} · ${item.canonicalKey} · $time",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
+private fun InboxOverviewCard(
+    state: AppUiState,
+    onIgnore: (List<String>) -> Unit,
+    onRestore: (List<String>) -> Unit,
+    onReprocess: (List<String>, Context) -> Unit,
+    onDelete: (String) -> Unit,
+    onClearMessage: () -> Unit,
+) {
+    var query by rememberSaveable { mutableStateOf("") }
+    var channelFilter by rememberSaveable { mutableStateOf("ALL") }
+    var statusFilter by rememberSaveable { mutableStateOf("ALL") }
+    var expandedId by rememberSaveable { mutableStateOf<String?>(null) }
+    var confirmDeleteId by rememberSaveable { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
+    val items = state.inboxItems
+    val channelCounts = items.groupingBy { it.channel }.eachCount()
+    val channelOptions = listOf("ALL") + InboxChannel.entries
+        .filter { (channelCounts[it] ?: 0) > 0 }
+        .map { it.name }
+    val statusOptions = listOf("ALL") + InboxProcessingStatus.entries.map { it.name }
+    val needle = query.trim().lowercase(Locale.getDefault())
+    val filtered = items.filter { item ->
+        val channelOk = channelFilter == "ALL" || item.channel.name == channelFilter
+        val statusOk = statusFilter == "ALL" || item.status.name == statusFilter
+        val queryOk = needle.isEmpty() ||
+            item.title.lowercase(Locale.getDefault()).contains(needle) ||
+            item.preview.lowercase(Locale.getDefault()).contains(needle) ||
+            item.canonicalKey.lowercase(Locale.getDefault()).contains(needle) ||
+            item.sources.any {
+                it.title.lowercase(Locale.getDefault()).contains(needle) ||
+                    it.excerpt.lowercase(Locale.getDefault()).contains(needle)
             }
+        channelOk && statusOk && queryOk
+    }
+
+    InfoCard(title = "信息箱", modifier = Modifier.testTag("inbox_overview")) {
+        state.inboxMessage?.let { message ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.weight(1f).testTag("inbox_message"),
+                )
+                TextButton(onClick = onClearMessage) { Text("知道了") }
+            }
+            Spacer(Modifier.height(4.dp))
+        }
+        if (items.isEmpty()) {
+            EmptyState(message = "暂无采集来源；开启来源并同步后可在这里查看、筛选和处理。")
         } else {
-            val byChannel = state.sourceSummary.byType.entries
-                .groupingBy { InboxAssembler.channelOf(it.key) }
-                .fold(0) { acc, entry -> acc + entry.value }
-            if (byChannel.isEmpty() || byChannel.values.all { it == 0 }) {
-                EmptyState(message = "暂无采集来源")
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                label = { Text("搜索标题、正文或 canonicalKey") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag("inbox_search"),
+            )
+            Spacer(Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("inbox_channel_filters"),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                channelOptions.forEach { value ->
+                    val channel = value.takeIf { it != "ALL" }?.let { InboxChannel.valueOf(it) }
+                    FilterChip(
+                        selected = channelFilter == value,
+                        onClick = { channelFilter = value },
+                        label = {
+                            Text(
+                                if (channel == null) "全部 ${items.size}"
+                                else "${inboxChannelLabel(channel)} ${channelCounts[channel] ?: 0}",
+                            )
+                        },
+                        modifier = Modifier.testTag("inbox_filter_channel_$value"),
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("inbox_status_filters"),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                statusOptions.forEach { value ->
+                    val status = value.takeIf { it != "ALL" }?.let { InboxProcessingStatus.valueOf(it) }
+                    FilterChip(
+                        selected = statusFilter == value,
+                        onClick = { statusFilter = value },
+                        label = { Text(if (status == null) "全部状态" else inboxStatusLabel(status)) },
+                        modifier = Modifier.testTag("inbox_filter_status_$value"),
+                    )
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "显示 ${filtered.size.coerceAtMost(MAX_INBOX_VISIBLE)} / 符合 ${filtered.size} / 共 ${items.size} 项" +
+                    " · 来源最多加载最近 $MAX_INBOX_SOURCES 条、任务最近 $MAX_INBOX_JOBS 条",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("inbox_count"),
+            )
+            Spacer(Modifier.height(4.dp))
+            if (filtered.isEmpty()) {
+                Text(
+                    "没有符合当前搜索/筛选条件的信息。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             } else {
-                InboxChannel.entries.forEach { channel ->
-                    val count = byChannel[channel] ?: 0
-                    Text(
-                        "${inboxChannelLabel(channel)}：$count 条",
-                        style = MaterialTheme.typography.bodyMedium,
+                filtered.take(MAX_INBOX_VISIBLE).forEach { item ->
+                    InboxItemRow(
+                        item = item,
+                        expanded = expandedId == item.id,
+                        confirmDeleteId = confirmDeleteId,
+                        onToggle = {
+                            expandedId = if (expandedId == item.id) null else item.id
+                            confirmDeleteId = null
+                        },
+                        onIgnore = { onIgnore(item.evidenceSourceIds) },
+                        onRestore = { onRestore(item.evidenceSourceIds) },
+                        onReprocess = { onReprocess(item.evidenceSourceIds, context) },
+                        onRequestDelete = { confirmDeleteId = it },
+                        onConfirmDelete = {
+                            onDelete(it)
+                            confirmDeleteId = null
+                        },
+                        onCancelDelete = { confirmDeleteId = null },
                     )
                 }
             }
         }
     }
 }
+
+@Composable
+private fun InboxItemRow(
+    item: InboxItemView,
+    expanded: Boolean,
+    confirmDeleteId: String?,
+    onToggle: () -> Unit,
+    onIgnore: () -> Unit,
+    onRestore: () -> Unit,
+    onReprocess: () -> Unit,
+    onRequestDelete: (String) -> Unit,
+    onConfirmDelete: (String) -> Unit,
+    onCancelDelete: () -> Unit,
+) {
+    val formatter = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+    ) {
+        // 只让条目摘要区域可点击，展开的证据与操作不放在 clickable 语义合并容器内。
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onToggle)
+                .testTag("inbox_item_${item.id}"),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    item.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    inboxStatusLabel(item.status),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = inboxStatusColor(item.status),
+                    modifier = Modifier.testTag("inbox_status_${item.id}"),
+                )
+            }
+            Spacer(Modifier.height(2.dp))
+            Text(
+                "${inboxChannelLabel(item.channel)} · ${formatter.format(Date(item.occurredAt))} · " +
+                    "${item.sourceCount} 个来源 / 共 ${item.evidenceCount} 次",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                item.canonicalKey,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (item.preview.isNotBlank()) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    item.preview,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 2,
+                )
+            }
+            Text(
+                if (expanded) "点击收起详情" else "点击展开详情与操作",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (expanded) {
+            Spacer(Modifier.height(6.dp))
+            Text("证据来源", style = MaterialTheme.typography.labelLarge)
+            item.sources.forEach { source ->
+                InboxSourceEvidence(
+                    source = source,
+                    confirmDelete = confirmDeleteId == source.sourceId,
+                    onRequestDelete = { onRequestDelete(source.sourceId) },
+                    onConfirmDelete = { onConfirmDelete(source.sourceId) },
+                    onCancelDelete = onCancelDelete,
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (item.userIgnored) {
+                    OutlinedButton(
+                        onClick = onRestore,
+                        modifier = Modifier.testTag("inbox_restore_${item.id}"),
+                    ) { Text("恢复显示") }
+                } else {
+                    OutlinedButton(
+                        onClick = onIgnore,
+                        modifier = Modifier.testTag("inbox_ignore_${item.id}"),
+                    ) { Text("忽略") }
+                }
+                Button(
+                    onClick = onReprocess,
+                    modifier = Modifier.testTag("inbox_reprocess_${item.id}"),
+                ) { Text("重新处理") }
+            }
+            if (item.userIgnored) {
+                Text(
+                    "已忽略：原始来源、正文与记忆证据仍保留；恢复显示不会自动调用模型。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun InboxSourceEvidence(
+    source: InboxSourceView,
+    confirmDelete: Boolean,
+    onRequestDelete: () -> Unit,
+    onConfirmDelete: () -> Unit,
+    onCancelDelete: () -> Unit,
+) {
+    val formatter = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(start = 8.dp, top = 6.dp)
+            .testTag("inbox_source_${source.sourceId}"),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "${source.title} · ${inboxStatusLabel(source.status)}",
+                style = MaterialTheme.typography.bodySmall,
+                color = inboxStatusColor(source.status),
+                modifier = Modifier.weight(1f),
+            )
+        }
+        Text(
+            "${inboxChannelLabel(source.channel)} · ${source.sourceType} · ${formatter.format(Date(source.occurredAt))}" +
+                (source.originPackage?.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (source.excerpt.isNotBlank()) {
+            Text(
+                source.excerpt,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.testTag("inbox_source_excerpt_${source.sourceId}"),
+            )
+        }
+        if (confirmDelete) {
+            Text(
+                "确认删除该来源？正文将被清空并保留墓碑，相关记忆证据会立即级联失效；不可撤销恢复正文。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = onConfirmDelete,
+                    modifier = Modifier.testTag("inbox_delete_confirm_${source.sourceId}"),
+                ) { Text("确认删除") }
+                TextButton(onClick = onCancelDelete) { Text("取消") }
+            }
+        } else {
+            TextButton(
+                onClick = onRequestDelete,
+                modifier = Modifier.testTag("inbox_delete_request_${source.sourceId}"),
+            ) { Text("删除来源") }
+        }
+    }
+}
+
+private fun inboxStatusLabel(status: InboxProcessingStatus): String = when (status) {
+    InboxProcessingStatus.PENDING -> "待处理"
+    InboxProcessingStatus.PROCESSED -> "已处理"
+    InboxProcessingStatus.FAILED -> "处理失败"
+    InboxProcessingStatus.IGNORED -> "已忽略"
+}
+
+@Composable
+private fun inboxStatusColor(status: InboxProcessingStatus): Color = when (status) {
+    InboxProcessingStatus.PENDING -> MaterialTheme.colorScheme.primary
+    InboxProcessingStatus.PROCESSED -> ZhuliDesign.Success
+    InboxProcessingStatus.FAILED -> MaterialTheme.colorScheme.error
+    InboxProcessingStatus.IGNORED -> MaterialTheme.colorScheme.onSurfaceVariant
+}
+
+private const val MAX_INBOX_VISIBLE: Int = 50
+private const val MAX_INBOX_SOURCES: Int = 200
+private const val MAX_INBOX_JOBS: Int = 500
 
 private fun inboxChannelLabel(channel: InboxChannel): String = when (channel) {
     InboxChannel.SMS -> "短信"

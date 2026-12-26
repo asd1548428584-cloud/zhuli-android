@@ -37,6 +37,8 @@ class ZhuliBackgroundWorker(context: Context, params: WorkerParameters) : Corout
                     workerId = "wm-${runAttemptCount}",
                     eligibility = DefaultEligibilityProbe.probe(applicationContext, outcome.handle),
                 )
+                // P3：后台处理会改变来源的抽取状态；通知已存活的 ViewModel 重新投影信息箱。
+                container.notifyDataChanged()
                 Result.success()
             }
             is AppContainer.BootOutcome.Blocked -> {

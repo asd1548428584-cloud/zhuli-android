@@ -107,6 +107,9 @@ interface BackgroundJobDao {
 
     @Query("SELECT COUNT(*) FROM background_job WHERE status = :status")
     suspend fun countByStatus(status: String): Int
+
+    @Query("SELECT * FROM background_job WHERE jobType = :jobType ORDER BY createdAt DESC, id DESC LIMIT :limit")
+    suspend fun recentByJobType(jobType: String, limit: Int): List<BackgroundJobEntity>
 }
 
 /** 提醒 DAO（§11.2）。 */

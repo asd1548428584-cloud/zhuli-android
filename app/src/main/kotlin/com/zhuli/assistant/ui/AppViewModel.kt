@@ -4,12 +4,15 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zhuli.assistant.BuildConfig
+import com.zhuli.assistant.background.BackgroundScheduler
 import com.zhuli.assistant.capability.AiCapabilityProvider
 import com.zhuli.assistant.capability.AppearanceCapabilityProvider
 import com.zhuli.assistant.core.ai.ConnectionTestResult
 import com.zhuli.assistant.core.ai.ProviderConfig
 import com.zhuli.assistant.core.data.repository.ApprovalRepository
+import com.zhuli.assistant.core.data.repository.BackgroundJobInput
 import com.zhuli.assistant.core.data.repository.BackgroundJobRepository
+import com.zhuli.assistant.core.data.repository.JobType
 import com.zhuli.assistant.core.data.repository.JobStatus
 import com.zhuli.assistant.core.data.repository.MemoryRepository
 import com.zhuli.assistant.core.data.repository.ParcelRepository
@@ -27,12 +30,12 @@ import com.zhuli.assistant.core.model.capability.CapabilityRecord
 import com.zhuli.assistant.core.model.diagnostics.DiagnosticEvent
 import com.zhuli.assistant.core.model.diagnostics.DiagnosticSeverity
 import com.zhuli.assistant.core.model.diagnostics.DiagnosticTokens
-import com.zhuli.assistant.core.model.inbox.InboxAssembler
-import com.zhuli.assistant.core.model.inbox.InboxProcessingStatus
-import com.zhuli.assistant.core.model.inbox.SourceEvent
-import com.zhuli.assistant.core.model.inbox.TimelineItem
+import com.zhuli.assistant.core.model.inbox.InboxSourceState
 import com.zhuli.assistant.core.model.secret.SecretStoreOutcome
 import com.zhuli.assistant.di.AppContainer
+import com.zhuli.assistant.inbox.InboxItemView
+import com.zhuli.assistant.inbox.InboxProjection
+import com.zhuli.assistant.inbox.InboxSourceSnapshot
 import com.zhuli.assistant.platform.capture.DefaultPackageAllowlist
 
 import com.zhuli.assistant.platform.capture.HealthConnectCapabilityProbe
@@ -51,6 +54,7 @@ import kotlinx.coroutines.withContext
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
@@ -150,8 +154,10 @@ data class AppUiState(
     val sourceSyncBusy: Boolean = false,
     /** 最近一次同步/授权操作的中文提示（固定文案，无正文）。 */
     val sourceSyncMessage: String? = null,
-    /** A41：基于真实采集来源组装的信息箱时间线。 */
-    val sourceTimeline: List<TimelineItem> = emptyList(),
+    /** P3：基于真实采集来源、业务域 canonicalKey 与真实抽取任务状态组装的信息箱条目。 */
+    val inboxItems: List<InboxItemView> = emptyList(),
+    /** P3：最近一次信息箱操作的用户提示（固定中文短句，无正文）。 */
+    val inboxMessage: String? = null,
     /** 今日提醒（真实提醒数据）。 */
     val todayReminders: List<TodayReminderUi> = emptyList(),
     /** 快递数据（真实采集归并结果）。 */
@@ -342,7 +348,10 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch {
             // softDelete 失败时不得误报成功，也不得做记忆级联。
             val deleted = withContext(Dispatchers.IO) { handle.sources.softDelete(sourceId) }
-            if (!deleted) return@launch
+            if (!deleted) {
+                _uiState.update { it.copy(inboxMessage = "删除失败：来源不存在或已删除。") }
+                return@launch
+            }
             // 来源删除成功后立即级联记忆（不等 30 天保留清理）：
             // 1) 该来源派生且证据全部失效的外部事实打墓碑，并同步删除其 Embedding；
             //    用户本人依据的事实按规则保留。
@@ -362,6 +371,121 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
             }
             refreshSnapshot(handle)
             container.notifyDataChanged()
+            _uiState.update {
+                it.copy(inboxMessage = "已删除来源：正文已清空并保留墓碑，相关记忆证据已级联失效。")
+            }
+        }
+    }
+
+    fun clearInboxMessage() {
+        _uiState.update { it.copy(inboxMessage = null) }
+    }
+
+    /** P3：忽略信息箱条目（只改展示状态；保留原始来源、正文与记忆证据，可在“已忽略”中恢复）。 */
+    fun ignoreInboxSources(ids: List<String>) {
+        val handle = readyHandle() ?: return
+        val clean = ids.filter { it.isNotBlank() }.distinct()
+        if (clean.isEmpty()) return
+        viewModelScope.launch {
+            val updated = withContext(Dispatchers.IO) {
+                handle.sources.setInboxState(clean, InboxSourceState.IGNORED)
+            }
+            refreshSnapshot(handle)
+            _uiState.update {
+                it.copy(
+                    inboxMessage = if (updated > 0) {
+                        "已忽略 $updated 个来源；原始数据与记忆证据保留，可在“已忽略”筛选里恢复显示。"
+                    } else {
+                        "忽略失败：来源不存在或已删除。"
+                    },
+                )
+            }
+        }
+    }
+
+    /** P3：恢复被忽略的信息箱来源展示（不自动重新调用模型；需要时再点“重新处理”）。 */
+    fun restoreInboxSources(ids: List<String>) {
+        val handle = readyHandle() ?: return
+        val clean = ids.filter { it.isNotBlank() }.distinct()
+        if (clean.isEmpty()) return
+        viewModelScope.launch {
+            val updated = withContext(Dispatchers.IO) {
+                handle.sources.setInboxState(clean, InboxSourceState.ACTIVE)
+            }
+            refreshSnapshot(handle)
+            _uiState.update {
+                it.copy(
+                    inboxMessage = if (updated > 0) {
+                        "已恢复显示 $updated 个来源。"
+                    } else {
+                        "恢复失败：来源不存在或已删除。"
+                    },
+                )
+            }
+        }
+    }
+
+    /**
+     * P3：重新处理信息箱来源。
+     *
+     * - 只允许：CHAT（用户主动输入）或来源已启用且明确允许云端处理；
+     * - 先恢复信息箱 ACTIVE，再为每个来源入队新的 BATCH_ANALYZE（dedupeKey 带一次性后缀，不复用旧任务）；
+     * - 真正是否出网仍由 MemoryExtractionAccessPolicy 在抽取前逐次校验；
+     * - 支持 [context] 只为立即 kick WorkManager；不保存到 ViewModel 状态。
+     */
+    fun reprocessInboxSources(ids: List<String>, context: Context) {
+        val handle = readyHandle() ?: return
+        val clean = ids.filter { it.isNotBlank() }.distinct()
+        if (clean.isEmpty()) return
+        viewModelScope.launch {
+            val (enqueued, eligible) = withContext(Dispatchers.IO) {
+                val rows = clean.mapNotNull { handle.sources.get(it) }.filter { it.deletedAt == null }
+                val allowed = rows.filter { row ->
+                    row.sourceType.equals("CHAT", ignoreCase = true) || runCatching {
+                        val config = handle.dataSourceConfig.get(row.sourceType)
+                        config != null && config.enabled && config.allowApiProcessing
+                    }.getOrDefault(false)
+                }
+                if (allowed.isEmpty()) return@withContext 0 to 0
+                handle.sources.setInboxState(allowed.map { it.id }, InboxSourceState.ACTIVE)
+                val jobs = BackgroundJobRepository(handle.database.backgroundJobDao())
+                var count = 0
+                for (row in allowed) {
+                    val jobId = jobs.enqueue(
+                        BackgroundJobInput(
+                            jobType = JobType.BATCH_ANALYZE,
+                            notBefore = System.currentTimeMillis(),
+                            priority = 1,
+                            dedupeKey = "extract:${row.id}:reprocess:${UUID.randomUUID()}",
+                            payloadJson = row.id,
+                        ),
+                    )
+                    if (jobId != null) count++
+                }
+                count to allowed.size
+            }
+            if (enqueued > 0) {
+                refreshSnapshot(handle)
+                container.notifyDataChanged()
+                BackgroundScheduler.scheduleImmediate(context)
+            }
+            val skipped = clean.size - enqueued
+            _uiState.update {
+                it.copy(
+                    inboxMessage = if (enqueued > 0) {
+                        buildString {
+                            append("已重新入队 $enqueued 条来源处理任务")
+                            if (eligible > enqueued) append("；另有 ${eligible - enqueued} 条入队失败")
+                            if (skipped > eligible) {
+                                append("；${skipped - eligible} 条来源未启用/未允许云端处理或已删除，已跳过")
+                            }
+                            append("。处理完成后状态会自动更新；是否出网仍由抽取前权限校验决定。")
+                        }
+                    } else {
+                        "无法重新处理：来源不存在、未启用或未允许云端处理。请先在「数据与权限」开启来源与云端处理。"
+                    },
+                )
+            }
         }
     }
 
@@ -575,18 +699,31 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
             val summary = handle.usage.summary()
             val lastUsage = handle.usage.recent(1).firstOrNull()
             val sourceSummary = handle.sources.summary()
-            val sourceTimeline = try {
-                val events = handle.sources.recent(50).map { row ->
-                    SourceEvent(
-                        sourceId = row.id,
-                        sourceType = row.sourceType,
-                        canonicalKey = row.sourceKey.ifBlank { row.id },
-                        occurredAt = row.capturedAt,
-                        count = 1,
-                        status = InboxProcessingStatus.PENDING,
-                    )
-                }
-                InboxAssembler.assemble(events)
+            val inboxItems = try {
+                val rows = handle.sources.recent(INBOX_LOAD_LIMIT)
+                val jobs = BackgroundJobRepository(handle.database.backgroundJobDao())
+                    .recentByJobType(JobType.BATCH_ANALYZE, INBOX_JOB_LOOKBACK)
+                val latestStatusBySource = jobs
+                    .filter { !it.payloadJson.isNullOrBlank() }
+                    .groupBy { it.payloadJson!! }
+                    .mapValues { (_, perSource) -> perSource.maxByOrNull { it.createdAt }?.status }
+                InboxProjection.build(
+                    rows.map { row ->
+                        InboxSourceSnapshot(
+                            sourceId = row.id,
+                            sourceType = row.sourceType,
+                            sourceRef = row.sourceRef,
+                            sourceKey = row.sourceKey,
+                            capturedAt = row.capturedAt,
+                            contentText = row.contentText,
+                            title = row.title,
+                            originPackage = row.originPackage,
+                            metadataJson = row.metadataJson,
+                            inboxState = row.inboxState,
+                            latestExtractionJobStatus = latestStatusBySource[row.id],
+                        )
+                    },
+                )
             } catch (_: Exception) {
                 emptyList()
             }
@@ -693,7 +830,7 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
                         ?.value?.toLongOrNull() ?: 0L,
                 ),
                 sourceSummary = sourceSummary,
-                sourceTimeline = sourceTimeline,
+                inboxItems = inboxItems,
                 todayReminders = todayReminders,
                 parcels = parcels,
                 sourceConfigs = sourceConfigs,
@@ -714,7 +851,7 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
                 provider = snapshot.provider,
                 usage = snapshot.usage,
                 sourceSummary = snapshot.sourceSummary,
-                sourceTimeline = snapshot.sourceTimeline,
+                inboxItems = snapshot.inboxItems,
                 todayReminders = snapshot.todayReminders,
                 parcels = snapshot.parcels,
                 sourceConfigs = snapshot.sourceConfigs,
@@ -735,7 +872,7 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
         val provider: ProviderUi,
         val usage: UsageUi,
         val sourceSummary: SourceSummary,
-        val sourceTimeline: List<TimelineItem>,
+        val inboxItems: List<InboxItemView>,
         val todayReminders: List<TodayReminderUi>,
         val parcels: List<ParcelUi>,
         val sourceConfigs: List<DataSourceConfigEntity>,
@@ -747,6 +884,8 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
     )
 
     companion object {
+        private const val INBOX_LOAD_LIMIT: Int = 200
+        private const val INBOX_JOB_LOOKBACK: Int = 500
         private const val MICROS_PER_YUAN: Long = 1_000_000L
         private val PACKAGE_NAME = Regex("^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+$")
 

@@ -83,6 +83,11 @@ fun ZhuliApp(
     onMemoryCorrectFact: (String, String) -> Unit,
     onMemoryDeleteFact: (String) -> Unit,
     onMemoryClearMessage: () -> Unit,
+    onInboxIgnore: (List<String>) -> Unit = {},
+    onInboxRestore: (List<String>) -> Unit = {},
+    onInboxReprocess: (List<String>, Context) -> Unit = { _, _ -> },
+    onInboxDelete: (String) -> Unit = {},
+    onInboxClearMessage: () -> Unit = {},
 ) {
     var selectedTabName by rememberSaveable { mutableStateOf(MainTab.CHAT.name) }
     val selectedTab = MainTab.valueOf(selectedTabName)
@@ -153,6 +158,11 @@ fun ZhuliApp(
                     onCancel = onAgentCancel,
                     onRefresh = onAgentRefresh,
                     onClearMessage = onAgentClearMessage,
+                    onInboxIgnore = onInboxIgnore,
+                    onInboxRestore = onInboxRestore,
+                    onInboxReprocess = onInboxReprocess,
+                    onInboxDelete = onInboxDelete,
+                    onInboxClearMessage = onInboxClearMessage,
                 )
                 MainTab.MEMORY -> MemoryScreen(
                     state = memoryState,

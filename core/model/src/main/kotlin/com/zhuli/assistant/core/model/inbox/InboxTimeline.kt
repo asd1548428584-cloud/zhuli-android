@@ -6,6 +6,12 @@ enum class InboxChannel { SMS, EMAIL, SHARE, NOTIFICATION, API, SYSTEM }
 /** 处理状态。 */
 enum class InboxProcessingStatus { PENDING, PROCESSED, FAILED, IGNORED }
 
+/** 来源在信息箱中的用户状态（P3：忽略只影响展示，不删除原始来源与记忆证据）。 */
+object InboxSourceState {
+    const val ACTIVE: String = "ACTIVE"
+    const val IGNORED: String = "IGNORED"
+}
+
 /** 信息箱条目（可跨来源合并后的时间线条目）。 */
 data class TimelineItem(
     val id: String,

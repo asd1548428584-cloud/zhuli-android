@@ -118,7 +118,16 @@ abstract class ZhuliDatabase : RoomDatabase() {
 
     companion object {
         const val NAME: String = "zhuli.db"
-        const val VERSION: Int = 7
+        const val VERSION: Int = 8
+
+        /** v7 → v8（P3）：来源增加信息箱用户状态（忽略只影响展示，不删正文/证据）。 */
+        val MIGRATION_7_8: Migration = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `source_record` ADD COLUMN `inboxState` TEXT NOT NULL DEFAULT 'ACTIVE'",
+                )
+            }
+        }
 
         /** v5 → v6（B2）：审批参数持久化（加密库内）+ 步骤逻辑键（避免跨任务主键冲突）。 */
         val MIGRATION_5_6: Migration = object : Migration(5, 6) {

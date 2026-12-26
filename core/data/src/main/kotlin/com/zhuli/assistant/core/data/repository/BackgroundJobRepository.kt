@@ -124,6 +124,13 @@ class BackgroundJobRepository(
         emptyList()
     }
 
+    /** P3/P6：按任务类型取最近若干条（信息箱派生真实处理状态用；有上限）。 */
+    suspend fun recentByJobType(jobType: String, limit: Int = 500): List<BackgroundJobEntity> = try {
+        dao.recentByJobType(jobType, limit.coerceIn(1, 1000))
+    } catch (_: Exception) {
+        emptyList()
+    }
+
     /**
      * 原子领取：仅当 PENDING/RETRY_WAIT 且租约过期（或无租约）时成功。
      * 成功返回 [JobLease]（attempt 为 claim 后递增完成的 attemptCount）；失败返回 null。

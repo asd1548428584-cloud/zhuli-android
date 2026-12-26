@@ -4,6 +4,8 @@ import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import androidx.room.ColumnInfo
+import com.zhuli.assistant.core.model.inbox.InboxSourceState
 
 /**
  * 结构化诊断。表内没有正文/标题/消息列；attributes 经过白名单策略后才落库。
@@ -179,6 +181,9 @@ data class SourceRecordEntity(
     val metadataJson: String?,
     val deletedAt: Long?,
     val createdAt: Long,
+    /** P3：信息箱用户状态（ACTIVE / IGNORED）；忽略只影响信息箱展示，不删除来源与记忆证据。 */
+    @ColumnInfo(defaultValue = "ACTIVE")
+    val inboxState: String = InboxSourceState.ACTIVE,
 )
 
 @Entity(

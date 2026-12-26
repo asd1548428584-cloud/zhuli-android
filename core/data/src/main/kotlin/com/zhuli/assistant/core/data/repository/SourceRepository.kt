@@ -140,6 +140,13 @@ class SourceRepository(
         0
     }
 
+    /** P3：批量设置信息箱状态（只影响未删除来源）；返回实际更新行数。 */
+    suspend fun setInboxState(ids: Collection<String>, state: String): Int = try {
+        if (ids.isEmpty()) 0 else dao.setInboxState(ids.toList(), state)
+    } catch (_: Exception) {
+        0
+    }
+
     /** A20：已软删除（墓碑）来源 id 集合，用于级联墓碑“证据全部失效”的非用户记忆事实。 */
     suspend fun deletedSourceIds(limit: Int = 5000): Set<String> = try {
         dao.deletedSourceIds(limit.coerceIn(1, 50_000)).toSet()

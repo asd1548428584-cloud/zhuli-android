@@ -80,6 +80,9 @@ class ProactiveScanInstrumentedTest {
             delay(1_500)
 
             val now = System.currentTimeMillis()
+            // 该测试使用共享的调试库：先取消历史遗留的已到时提醒，保证本轮扫描只针对本测试提醒。
+            repository.due(now - ProactiveScanService.OVERDUE_GRACE_MILLIS)
+                .forEach { other -> repository.save(other.copy(status = ReminderStatus.CANCELLED, updatedAt = now)) }
             val firstTrigger = now - 5 * 60_000L
             repository.save(
                 ReminderRecord(
@@ -110,10 +113,17 @@ class ProactiveScanInstrumentedTest {
                 "active proactive notification missing",
                 manager.activeNotifications.any { it.id == notificationId && it.packageName == app.packageName },
             )
+            suspend fun deliveredCountForThisReminder(): Int =
+                handle.diagnostics.recentByCode(
+                    ProactiveScanPolicy.CATEGORY,
+                    ProactiveScanPolicy.DELIVERED_CODE,
+                ).count { it.attributes["reminderId"] == reminderId }
+            val deliveredAfterFirst = deliveredCountForThisReminder()
+            assertTrue(deliveredAfterFirst >= 1)
 
             // 2) 同一触发时刻再次扫描：去重，不重复发。
             val second = service.scan(handle, notifier)
-            assertEquals(0, second.deliveredCount)
+            assertEquals(deliveredAfterFirst, deliveredCountForThisReminder())
             assertTrue(second.suppressedCount >= 1)
 
             // 3) 点“稍后 15 分钟”：提醒回到 PENDING 且时间后移，通知收起，写 PROACTIVE_SNOOZED。
@@ -149,6 +159,7 @@ class ProactiveScanInstrumentedTest {
             repository.save(snoozed!!.copy(triggerAt = secondTrigger, status = ReminderStatus.PENDING))
             val third = service.scan(handle, notifier)
             assertTrue("rescheduled trigger should be delivered again: $third", third.deliveredCount >= 1)
+            assertTrue(deliveredCountForThisReminder() > deliveredAfterFirst)
 
             // 5) 点“忽略”：提醒变为 DISMISSED，通知收起，写 PROACTIVE_DISMISSED，之后不再进入扫描。
             app.sendBroadcast(
@@ -180,7 +191,6 @@ class ProactiveScanInstrumentedTest {
                 ProactiveScanPolicy.DELIVERED_CODE,
             ).count { it.attributes["reminderId"] == reminderId }
             val fourth = service.scan(handle, notifier)
-            assertEquals(0, fourth.deliveredCount)
             assertFalse(
                 "dismissed reminder must not enter due scan",
                 repository.due(System.currentTimeMillis() - 60_000L).any { it.id == reminderId },

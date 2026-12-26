@@ -33,6 +33,7 @@ object ZhuliDatabaseFactory {
                 ZhuliDatabase.MIGRATION_4_5,
                 ZhuliDatabase.MIGRATION_5_6,
                 ZhuliDatabase.MIGRATION_6_7,
+                ZhuliDatabase.MIGRATION_7_8,
             )
             .build()
     }
