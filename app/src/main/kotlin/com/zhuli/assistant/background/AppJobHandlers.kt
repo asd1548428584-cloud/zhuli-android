@@ -4,6 +4,7 @@ import com.zhuli.assistant.core.ai.OpenAiCompatibleEmbeddingClient
 import com.zhuli.assistant.core.data.repository.BackgroundJobRepository
 import com.zhuli.assistant.core.data.repository.JobType
 import com.zhuli.assistant.core.data.repository.MemoryRepository
+import com.zhuli.assistant.core.data.repository.ParcelRepository
 import com.zhuli.assistant.core.model.secret.SecretStoreOutcome
 import com.zhuli.assistant.core.privacy.egress.EgressGateway
 import com.zhuli.assistant.core.brief.BriefKind
@@ -74,6 +75,15 @@ object AppJobHandlers {
             val isChatSource = handle.sources.get(sourceId)?.sourceType?.equals("CHAT", ignoreCase = true) == true
             val outcome = service.extractFromSource(sourceId, autoSave = isChatSource)
             reporter.report(1, 1, sourceId)
+            // A38：追加快递运单采集（从该来源文本解析并 upsert），失败不影响既有抽取结果。
+            try {
+                val sourceText = handle.sources.get(sourceId)?.contentText
+                if (!sourceText.isNullOrBlank()) {
+                    ParcelRepository(handle.database.parcelDao()).upsertFromText(sourceId, sourceText)
+                }
+            } catch (_: Exception) {
+                // 快递解析失败不影响记忆抽取结果。
+            }
             return when (outcome.code) {
                 MemoryExtractionService.CODE_OK -> BackgroundRuntime.JobResult.Success
                 MemoryExtractionService.CODE_PROVIDER_NOT_CONFIGURED,

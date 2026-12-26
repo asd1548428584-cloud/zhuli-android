@@ -48,6 +48,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         EvolutionProposalEntity::class,
         LearnedExperienceEntity::class,
         BackupManifestEntity::class,
+        ParcelEntity::class,
     ],
     version = ZhuliDatabase.VERSION,
     exportSchema = true,
@@ -113,9 +114,11 @@ abstract class ZhuliDatabase : RoomDatabase() {
 
     abstract fun backupManifestDao(): BackupManifestDao
 
+    abstract fun parcelDao(): ParcelDao
+
     companion object {
         const val NAME: String = "zhuli.db"
-        const val VERSION: Int = 6
+        const val VERSION: Int = 7
 
         /** v5 → v6（B2）：审批参数持久化（加密库内）+ 步骤逻辑键（避免跨任务主键冲突）。 */
         val MIGRATION_5_6: Migration = object : Migration(5, 6) {
@@ -124,6 +127,18 @@ abstract class ZhuliDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE `agent_step` ADD COLUMN `stepId` TEXT NOT NULL DEFAULT ''")
                 // 旧数据 id 即逻辑步骤键，回填 stepId 后新写入改用复合主键。
                 db.execSQL("UPDATE `agent_step` SET `stepId` = `id` WHERE `stepId` = ''")
+            }
+        }
+
+        /** v6 → v7（A38）：快递入采集管线，新增 parcel 表（canonicalKey 跨渠道去重合并）。 */
+        val MIGRATION_6_7: Migration = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `parcel` (" +
+                        "`canonicalKey` TEXT NOT NULL PRIMARY KEY, `trackingNumber` TEXT NOT NULL, " +
+                        "`carrier` TEXT NOT NULL, `latestStatus` TEXT NOT NULL, `eventCount` INTEGER NOT NULL, " +
+                        "`lastSourceId` TEXT NOT NULL, `updatedAt` INTEGER NOT NULL)",
+                )
             }
         }
 

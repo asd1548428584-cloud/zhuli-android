@@ -179,3 +179,14 @@ interface NotificationSourceRuleDao {
     @Query("DELETE FROM notification_source_rule WHERE packageName = :packageName")
     suspend fun delete(packageName: String)
 }
+@Dao
+interface ParcelDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(e: ParcelEntity)
+
+    @Query("SELECT * FROM parcel WHERE canonicalKey = :key LIMIT 1")
+    suspend fun get(key: String): ParcelEntity?
+
+    @Query("SELECT * FROM parcel ORDER BY updatedAt DESC LIMIT :limit")
+    suspend fun recent(limit: Int): List<ParcelEntity>
+}
