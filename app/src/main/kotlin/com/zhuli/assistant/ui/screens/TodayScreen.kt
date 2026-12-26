@@ -1,6 +1,7 @@
 package com.zhuli.assistant.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -103,17 +104,23 @@ private fun TodayRemindersCard(state: AppUiState) {
 @Composable
 private fun TodayInboxCard(state: AppUiState) {
     InfoCard(title = "信息箱", modifier = Modifier.testTag("today_inbox")) {
-        val timeline = state.sourceTimeline
+        val timeline = state.sourceTimeline.sortedByDescending { it.occurredAt }.take(5)
         if (timeline.isEmpty()) {
             EmptyState(message = "暂无采集来源")
         } else {
             val formatter = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
-            timeline.take(5).forEach { item ->
-                val time = formatter.format(Date(item.occurredAt))
-                Text(
-                    "${todayChannelLabel(item.channel)} · ${item.canonicalKey} · $time",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
+            timeline.forEach { item ->
+                Column {
+                    Text(
+                        "${todayChannelLabel(item.channel)} · ${item.canonicalKey}",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        "${formatter.format(Date(item.occurredAt))} · 共${item.evidenceCount}次/来源${item.evidenceSourceIds.size}个",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
     }
