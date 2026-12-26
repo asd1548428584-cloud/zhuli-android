@@ -64,6 +64,38 @@ class AgentToolArgValidationTest {
     }
 
     @Test
+    fun naturalTimeStringsAreAcceptedForReminderAndCalendarPlans() {
+        val reminder = PlanValidator(registry).validate(
+            plan(
+                listOf(
+                    PlanStep(
+                        "s1",
+                        AgentToolIds.CREATE_REMINDER,
+                        args = mapOf("title" to "复盘", "atEpochMillis" to "明天下午三点"),
+                    ),
+                ),
+            ),
+        )
+        assertThat(reminder).isInstanceOf(com.zhuli.assistant.core.agent.PlanValidation.Valid::class.java)
+        val update = PlanValidator(registry).validate(
+            plan(
+                listOf(
+                    PlanStep(
+                        "s1",
+                        AgentToolIds.UPDATE_CALENDAR_EVENT,
+                        args = mapOf(
+                            "eventId" to "42",
+                            "beginEpochMillis" to "明天下午3点",
+                            "endEpochMillis" to "明天下午4点",
+                        ),
+                    ),
+                ),
+            ),
+        )
+        assertThat(update).isInstanceOf(com.zhuli.assistant.core.agent.PlanValidation.Valid::class.java)
+    }
+
+    @Test
     fun r2ToolAlwaysNeedsApprovalEvenWithPermission() {
         val descriptor = registry.resolve(AgentToolIds.CREATE_REMINDER)!!
         val decision = PolicyEngine().evaluate(

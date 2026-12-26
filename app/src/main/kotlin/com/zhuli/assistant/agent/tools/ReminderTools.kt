@@ -72,14 +72,18 @@ class CreateReminderTool(
         if (title.isEmpty()) {
             return AgentToolResult(ok = false, summary = "提醒标题不能为空", code = "MISSING_TITLE")
         }
-        val atEpochMillis = atRaw.toLongOrNull()
+        val now = System.currentTimeMillis()
+        val atEpochMillis = NaturalTimeParser.parseMillis(atRaw, now)
         if (atEpochMillis == null || atEpochMillis <= 0L) {
-            return AgentToolResult(ok = false, summary = "提醒时间无效（需要 epoch 毫秒）", code = "INVALID_AT_TIME")
+            return AgentToolResult(
+                ok = false,
+                summary = "提醒时间无效（需要 epoch 毫秒，或可解析的自然时间如“明天下午三点”）",
+                code = "INVALID_AT_TIME",
+            )
         }
         return try {
             // R-05：稳定字符串 ID（rem-<uuid>），与 Repository / Scheduler / Receiver 全链路一致。
             val reminderId = idGenerator()
-            val now = System.currentTimeMillis()
             reminderRepository.save(
                 ReminderRecord(
                     id = reminderId,

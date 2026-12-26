@@ -10,6 +10,7 @@ import com.zhuli.assistant.agent.tools.DeleteCalendarEventTool
 import com.zhuli.assistant.agent.tools.ListCalendarTool
 import com.zhuli.assistant.agent.tools.ListRemindersTool
 import com.zhuli.assistant.agent.tools.SearchMemoryTool
+import com.zhuli.assistant.agent.tools.UpdateCalendarEventTool
 import com.zhuli.assistant.core.model.policy.RiskLevel
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
@@ -25,6 +26,7 @@ object AgentToolIds {
     const val CREATE_REMINDER = "create_reminder"
     const val CREATE_CALENDAR_EVENT = "create_calendar_event"
     const val DELETE_CALENDAR_EVENT = "delete_calendar_event"
+    const val UPDATE_CALENDAR_EVENT = "update_calendar_event"
 }
 
 /** 工具执行结果（不含密钥；summary 为给用户看的短摘要）。 */
@@ -92,6 +94,7 @@ fun buildAgentToolRegistry(
         AgentToolIds.CREATE_REMINDER to CreateReminderTool(context, reminderRepository),
         AgentToolIds.CREATE_CALENDAR_EVENT to CreateCalendarEventTool(context),
         AgentToolIds.DELETE_CALENDAR_EVENT to DeleteCalendarEventTool(context),
+        AgentToolIds.UPDATE_CALENDAR_EVENT to UpdateCalendarEventTool(context),
     ),
 )
 
@@ -104,6 +107,7 @@ fun buildCoreToolRegistry(): ToolRegistry =
         register(descriptorCreateReminder())
         register(descriptorCreateCalendarEvent())
         register(descriptorDeleteCalendarEvent())
+        register(descriptorUpdateCalendarEvent())
     }
 
 private fun objectSchema(
@@ -163,11 +167,11 @@ internal fun descriptorCreateReminder() = ToolDescriptor(
     toolId = AgentToolIds.CREATE_REMINDER,
     version = TOOL_VERSION,
     name = "创建提醒",
-    description = "创建一条本地提醒并注册闹钟（写系统数据，需逐次批准；精确闹钟不可用时自动降级为非精确）",
+    description = "创建一条本地提醒并注册闹钟（写系统数据，需逐次批准；atEpochMillis 接受 epoch 毫秒数字字符串或可解析的自然时间；精确闹钟不可用时自动降级为非精确）",
     inputJsonSchema = objectSchema(
         properties = mapOf(
             "title" to "string",
-            "atEpochMillis" to "integer",
+            "atEpochMillis" to "string",
             "body" to "string",
         ),
         required = listOf("title", "atEpochMillis"),
@@ -182,12 +186,12 @@ internal fun descriptorCreateCalendarEvent() = ToolDescriptor(
     toolId = AgentToolIds.CREATE_CALENDAR_EVENT,
     version = TOOL_VERSION,
     name = "创建日历事件",
-    description = "在系统日历写入一个事件（需 WRITE_CALENDAR 与逐次批准）",
+    description = "在系统日历写入一个事件（需 WRITE_CALENDAR 与逐次批准；begin/endEpochMillis 接受 epoch 毫秒数字字符串或可解析的自然时间）",
     inputJsonSchema = objectSchema(
         properties = mapOf(
             "title" to "string",
-            "beginEpochMillis" to "integer",
-            "endEpochMillis" to "integer",
+            "beginEpochMillis" to "string",
+            "endEpochMillis" to "string",
             "description" to "string",
         ),
         required = listOf("title", "beginEpochMillis", "endEpochMillis"),
@@ -213,6 +217,28 @@ internal fun descriptorDeleteCalendarEvent() = ToolDescriptor(
     idempotencyStrategy = IdempotencyStrategy.NEVER,
     timeoutMillis = 15_000L,
     permissions = listOf("android.permission.WRITE_CALENDAR"),
+)
+
+internal fun descriptorUpdateCalendarEvent() = ToolDescriptor(
+    toolId = AgentToolIds.UPDATE_CALENDAR_EVENT,
+    version = TOOL_VERSION,
+    name = "更新日历事件",
+    description = "按事件 id 更新系统日历事件的标题/描述/时间（写系统数据，需逐次批准；时间接受 epoch 毫秒数字字符串或自然时间；时间变更会校验未来时间窗与日程冲突，修改后回读验证）",
+    inputJsonSchema = objectSchema(
+        properties = mapOf(
+            "eventId" to "integer",
+            "title" to "string",
+            "description" to "string",
+            "beginEpochMillis" to "string",
+            "endEpochMillis" to "string",
+        ),
+        required = listOf("eventId"),
+    ),
+    riskLevel = RiskLevel.R2,
+    sideEffectClass = SideEffectClass.SYSTEM_DATA_WRITE,
+    idempotencyStrategy = IdempotencyStrategy.NEVER,
+    timeoutMillis = 15_000L,
+    permissions = listOf("android.permission.READ_CALENDAR", "android.permission.WRITE_CALENDAR"),
 )
 
 private const val TOOL_VERSION = "1.0.0"
