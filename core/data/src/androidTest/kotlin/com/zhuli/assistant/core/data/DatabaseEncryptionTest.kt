@@ -192,7 +192,7 @@ class DatabaseEncryptionTest {
 
         val migrated = ZhuliDatabaseFactory.create(context, passphrase, dbName)
         val version = migrated.openHelper.writableDatabase.version
-        assertThat(version).isEqualTo(5)
+        assertThat(version).isEqualTo(com.zhuli.assistant.core.data.db.ZhuliDatabase.VERSION)
         val rows = runBlocking { migrated.diagnosticsDao().recent(10) }
         assertThat(rows.map { it.code }).containsExactly("LEGACY_ROW")
         runBlocking {
