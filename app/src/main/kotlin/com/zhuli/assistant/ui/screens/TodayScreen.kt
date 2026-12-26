@@ -34,6 +34,7 @@ fun TodayScreen(state: AppUiState, modifier: Modifier = Modifier) {
     ) {
         item { SectionHeader(title = "今日概览") }
         item { TodayUsageCard(state) }
+        item { TodayHealthCard(state) }
         item { TodayRemindersCard(state) }
         item { TodayInboxCard(state) }
         item { TodayQueueCard(state) }
@@ -61,6 +62,23 @@ private fun TodayUsageCard(state: AppUiState) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+    }
+}
+
+@Composable
+private fun TodayHealthCard(state: AppUiState) {
+    InfoCard(title = "健康数据", modifier = Modifier.testTag("today_health")) {
+        if (state.healthAvailability.isNotBlank()) {
+            Text(state.healthAvailability, style = MaterialTheme.typography.bodyMedium)
+        } else {
+            EmptyState(message = "健康数据未接入")
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "：仅能力状态，未授权不读取真实数据",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
