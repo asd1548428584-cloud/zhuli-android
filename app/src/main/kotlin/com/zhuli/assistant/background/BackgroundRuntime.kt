@@ -1,11 +1,13 @@
 package com.zhuli.assistant.background
 
 import com.zhuli.assistant.core.data.db.BackgroundJobEntity
+import com.zhuli.assistant.core.data.db.ZhuliDatabase
 import com.zhuli.assistant.core.data.repository.BackgroundJobInput
 import com.zhuli.assistant.core.data.repository.BackgroundJobRepository
 import com.zhuli.assistant.core.data.repository.DataSourceConfigRepository
 import com.zhuli.assistant.core.data.repository.DiagnosticRepository
 import com.zhuli.assistant.core.data.repository.JobType
+import com.zhuli.assistant.core.data.repository.MemoryRepository
 import com.zhuli.assistant.core.data.repository.SourceRepository
 import com.zhuli.assistant.core.model.diagnostics.DiagnosticSeverity
 import com.zhuli.assistant.di.AppContainer
@@ -89,6 +91,7 @@ object BackgroundRuntime {
         val sources: SourceRepository,
         val dataSourceConfig: DataSourceConfigRepository,
         val diagnostics: DiagnosticRepository,
+        val database: ZhuliDatabase,
         val clock: () -> Long,
     )
 
@@ -137,6 +140,7 @@ object BackgroundRuntime {
             sources = handle.sources,
             dataSourceConfig = handle.dataSourceConfig,
             diagnostics = handle.diagnostics,
+            database = handle.database,
             clock = System::currentTimeMillis,
         )
         val now = System.currentTimeMillis()
@@ -324,6 +328,25 @@ object BackgroundRuntime {
             val purged = context.sources.purgeDeletedBefore(
                 context.clock() - TOMBSTONE_GRACE_DAYS * 86_400_000L,
             )
+            // A20：来源清理后，级联墓碑“证据来源全部失效”的非用户记忆事实；
+            // 失败只吞异常，不影响保留清理结果。
+            try {
+                val gone = context.sources.deletedSourceIds()
+                if (gone.isNotEmpty()) {
+                    val memRepo = MemoryRepository(
+                        candidateDao = context.database.memoryCandidateDao(),
+                        factDao = context.database.memoryFactDao(),
+                        evidenceDao = context.database.memoryEvidenceDao(),
+                        relationDao = context.database.memoryRelationDao(),
+                        entityDao = context.database.memoryEntityDao(),
+                        revisionDao = context.database.memoryRevisionDao(),
+                        embeddingDao = context.database.memoryEmbeddingDao(),
+                    )
+                    memRepo.tombstoneFactsWithGoneEvidence(gone)
+                }
+            } catch (_: Exception) {
+                // 级联墓碑失败不影响保留清理结果。
+            }
         reporter.report(2, 2, null)
             return JobResult.Success
         }

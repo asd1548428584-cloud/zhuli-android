@@ -146,6 +146,9 @@ interface SourceDao {
     @Query("UPDATE source_record SET deletedAt = :deletedAt, contentText = '', title = NULL, metadataJson = NULL WHERE id = :id AND deletedAt IS NULL")
     suspend fun markDeleted(id: String, deletedAt: Long): Int
 
+    @Query("SELECT id FROM source_record WHERE deletedAt IS NOT NULL ORDER BY deletedAt DESC LIMIT :limit")
+    suspend fun deletedSourceIds(limit: Int): List<String>
+
     @Query("DELETE FROM source_record WHERE deletedAt IS NOT NULL AND deletedAt < :beforeMillis")
     suspend fun purgeDeletedBefore(beforeMillis: Long): Int
 }
