@@ -1,14 +1,14 @@
 # P1-A 后台可靠性与状态真实性专项 · 验证记录（2026-12-26）
 
 > 对应总方案 V2.0 §18「P1-A：后台可靠性与状态真实性专项」（R-01~R-05 + eligibility 真实接线 + Handler 盘点）。
-> **状态口径**：本记录基于**工作区改动**（未提交、未推送、未跑 CI）。原基线仍为 `main`@`d9b544046ca663c8be7ed32f0d27fed6e7e8a86d`（`d9b5440`，748 JVM / APK 46,409,537）；P1-A 改动叠加其上，最终 commit SHA 与 CI Run **尚未产生，本文不写新 SHA/CI**。
+> **状态口径**：P1-A 代码**已提交并推送**：commit `3b8f5c6b71cb21d504e55d91d5751139dadc3c96`（短 `3b8f5c6`），GitHub Actions Run `51916467495` completed/success（head_sha=`3b8f5c6`，URL <https://github.com/asd1548428584-cloud/zhuli-android/actions/runs/51916467495>）。前一基线仍为 `main`@`d9b544046ca663c8be7ed32f0d27fed6e7e8a86d`（`d9b5440`，748 JVM / APK 46,409,537 / CI Run `51912100726`）。
 > 验证级别：代码存在 ✅（源码核实）/ JVM 通过 ✅ / 真机 instrumented ✅（NX733J）/ 真机手工矩阵 🧪 未做。
 
 ## 0. 结论摘要
 
-- R-01~R-05 五项代码全部落地并通过全模块 JVM 测试与真机 instrumented。
+- R-01~R-05 五项代码全部落地并通过全模块 JVM 测试与真机 instrumented，已提交 `3b8f5c6`（CI Run `51916467495` success）。
 - **未做**：真实 WorkManager 周期触发、系统杀进程恢复、预算耗尽、撤权真机手工矩阵（见 §8 边界）；**P1-B 未开始**；MEMORY_MAINTENANCE/BACKUP 未实现（明确边界，不是已完成）。
-- 本批不写"已完成发布"，只写"代码+自动化验证通过，待提交与真机手工矩阵"。
+- 本批不写"已完成发布"，只写"代码+自动化验证通过并已提交；真机手工矩阵未做"。
 
 ## 1. R-01 数据层租约 fencing 与续租
 
@@ -60,7 +60,7 @@
 
 > 未注册类型保持明确暂停并报错，不伪装成功——这是边界声明，不是完成项。
 
-## 7. 门禁结果（P1-A 工作区改动后）
+## 7. 门禁结果（P1-A commit `3b8f5c6`）
 
 | 门禁 | 结果 |
 |---|---|
@@ -76,4 +76,4 @@
 - **未做真机手工矩阵**：真实 WorkManager 周期触发时机、系统杀进程后任务恢复、预算耗尽挂起、用户撤权后立即阻断出网——以上只有代码路径与 JVM/instrumented 覆盖，缺真机手工逐项验证。
 - **P1-B 未开始**：Chat 记忆策略 fail-closed（R-06）、WebPageReader DNS 实际连接目标校验（R-09）、来源删除级联（方案 P1-B 项）——不在本批。
 - **MEMORY_MAINTENANCE/BACKUP 未实现**：见 §6 盘点表。
-- **最终提交/CI 未做**：本文所有门禁数字来自工作区构建；commit SHA 与 GitHub Actions Run 以提交后实际为准。
+- **提交与 CI**：P1-A 代码已提交 `3b8f5c6b71cb21d504e55d91d5751139dadc3c96` 并推送，CI Run `51916467495` completed/success（head_sha=`3b8f5c6`）；门禁数字与提交内容一致。文档同步提交只做记录更新，不改变代码或验证结果。

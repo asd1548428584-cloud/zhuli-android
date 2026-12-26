@@ -1,4 +1,4 @@
-# zhuli · 独立原生 Android 工程（原基线 1.2.0 · `d9b5440` + P1-A 工作区改动待提交）
+# zhuli · 独立原生 Android 工程（P1-A 已提交 `3b8f5c6`，原基线 1.2.0 · `d9b5440`）
 
 按《zhuli 产品技术开发总规格 V1.4》建立的**新独立原生 Android 工程**，不是旧 LastChat/RikkaHub 壳的延续。
 产品定位：聊天为主入口、Android 本机能力为执行基础、云端模型为推理核心的本地优先个人助理。
@@ -6,7 +6,8 @@
 GitHub：<https://github.com/asd1548428584-cloud/zhuli-android>（Public，`main`）。
 
 > **提交状态**：原基线 `main`@`d9b544046ca663c8be7ed32f0d27fed6e7e8a86d`（`d9b5440`，CI Run `51912100726` success）。
-> **P1-A（后台可靠性与状态真实性专项）代码已完成并验证，改动在工作区、尚未 commit/push**——本文门禁数字为工作区构建结果，最终 commit SHA 与 CI Run 以提交后为准。
+> **P1-A（后台可靠性与状态真实性专项）已提交并推送**：commit [`3b8f5c6b71cb21d504e55d91d5751139dadc3c96`](https://github.com/asd1548428584-cloud/zhuli-android/commit/3b8f5c6b71cb21d504e55d91d5751139dadc3c96)（短 `3b8f5c6`），CI Run [`51916467495`](https://github.com/asd1548428584-cloud/zhuli-android/actions/runs/51916467495) **success**（head_sha=`3b8f5c6`）。
+> 本文档记录的是 P1-A 代码提交 `3b8f5c6` 的验证结果；文档同步提交只做记录更新，不改变代码或验证结果。
 
 > **当前总方案**：《[zhuli 个人助理 Android 项目总体建设方案 V2.0](docs/plans/zhuli_个人助理_成熟产品标准_总体建设方案_V2.0.md)》
 > 已入库 `docs/plans/`，是产品标准、架构原则与阶段顺序（P0–P9）的唯一总方案事实源；
@@ -23,10 +24,11 @@ GitHub：<https://github.com/asd1548428584-cloud/zhuli-android>（Public，`main
 | JVM 单元测试（原基线） | 748 / 748 通过 |
 | Debug APK（原基线） | 46,409,537 字节，SHA-256 `49E8397881B6F6D93DE1C12C73050F2F84BE27721EF6223A4F8EFF60F58E6489` |
 
-**P1-A 工作区改动（代码完成并验证，待提交，不产生新 SHA/CI）**
+**P1-A 已提交（commit `3b8f5c6`，CI Run `51916467495` success）**
 
 | 项 | 值 |
 |---|---|
+| 提交 | [`3b8f5c6b71cb21d504e55d91d5751139dadc3c96`](https://github.com/asd1548428584-cloud/zhuli-android/commit/3b8f5c6b71cb21d504e55d91d5751139dadc3c96)（短 `3b8f5c6`） |
 | P1-A 状态 | **代码完成 + 自动化验证通过**（R-01~R-05：租约 fencing/续租、eligibility 真实门控、网络领取过滤、BriefHandler 分段、提醒统一字符串 ID）；真机手工矩阵未做（见边界） |
 | JVM 单元测试 | **772 / 772 通过**（原 748 + 新增 24） |
 | core:data instrumented（NX733J） | 49 / 49 通过（含新增 8 个租约测试） |
@@ -81,8 +83,8 @@ GitHub：<https://github.com/asd1548428584-cloud/zhuli-android>（Public，`main
 | B8 工作台模块化能力 | PARTIAL | 真实队列/记忆/审批/出网计数接入；Capability Provider 示例与脱敏导出待补 |
 | B9 数据生命周期与交付 | TODO | 备份恢复端到端、Release、交付 |
 
-> **P1-A（后台可靠性与状态真实性专项，R-01~R-05 + eligibility 真实接线 + handler 盘点）代码已完成并验证**：772 JVM / core:data 49 + app 1 instrumented（NX733J）/ lint 0 error / APK 46,765,089 字节（见 `docs/evidence/P1-A-验证记录.md`）。
-> **仍未覆盖（不得写成完成）**：真实 WorkManager 周期触发、系统杀进程恢复、预算耗尽、撤权真机手工矩阵；P1-B（记忆 fail-closed、DNS 实际连接目标、删除级联）未开始；MEMORY_MAINTENANCE/BACKUP 未实现（若入队保持 PAUSED/HANDLER_NOT_REGISTERED）；分享 sourceKey 幂等（E-8）未修。最终提交/CI 未做。
+> **P1-A（后台可靠性与状态真实性专项，R-01~R-05 + eligibility 真实接线 + handler 盘点）已提交 `3b8f5c6` 并推送，CI Run `51916467495` success**：772 JVM / core:data 49 + app 1 instrumented（NX733J）/ lint 0 error / APK 46,765,089 字节（见 `docs/evidence/P1-A-验证记录.md`）。
+> **仍未覆盖（不得写成完成）**：真实 WorkManager 周期触发、系统杀进程恢复、预算耗尽、撤权真机手工矩阵；P1-B（记忆 fail-closed、DNS 实际连接目标、删除级联）未开始；MEMORY_MAINTENANCE/BACKUP 未实现（若入队保持 PAUSED/HANDLER_NOT_REGISTERED）；分享 sourceKey 幂等（E-8）未修。
 
 ## 骨架边界（明确"有骨架 ≠ 可用"）
 
@@ -101,7 +103,7 @@ GitHub：<https://github.com/asd1548428584-cloud/zhuli-android>（Public，`main
 
 ## 验证（2026-12-26，本机 + 真机）
 
-**P1-A 工作区改动门禁（当前代码）**
+**P1-A 已提交门禁（commit `3b8f5c6`，CI Run `51916467495` success）**
 
 | 门禁 | 结果 |
 |---|---|
@@ -118,7 +120,8 @@ GitHub：<https://github.com/asd1548428584-cloud/zhuli-android>（Public，`main
 |---|---|
 | JVM 单元测试（原基线） | 748 / 748 通过 |
 | Debug APK（原基线） | 46,409,537 字节，SHA-256 `49E83978…6489` |
-| CI | Run `51912100726` success（`d9b5440`；P1-A 提交后需新 Run） |
+| CI（原基线） | Run `51912100726` success（`d9b5440`） |
+| CI（P1-A `3b8f5c6`） | Run [`51916467495`](https://github.com/asd1548428584-cloud/zhuli-android/actions/runs/51916467495) success（head_sha=`3b8f5c6`） |
 | 模拟器实测（2026-12-25） | API36 AVD 用真实免费模型 `xing4.1-preview` 跑通流式聊天与工具调用链路（详见 `docs/evidence/A02-模拟器实测-验证记录.md`） |
 | 真机验收（2026-12-26） | NX733J 最小闭环全部通过（见上节与 `docs/evidence/真机验收-验证记录.md`） |
 
@@ -159,7 +162,7 @@ $env:ANDROID_SERIAL = "emulator-5554"
 - **Release 未做**：无正式签名、无 Release 构建、无 GitHub Release；当前只有 Debug APK。
 - **真机专项未做**：NX733J 只验证了最小闭环；厂商后台保活、耗电、覆盖升级全套、16KB page-size 真机、长期运行未验。
 - **Embedding 向量索引**：当前 Provider（`xing4.1-preview`）不支持 Embedding，检索走关键词降级兜底；语义检索需支持 Embedding 的 Provider（外部凭据）。
-- **后台可靠性（P1-A，代码完成+自动化验证通过）**：R-01~R-05 已落地（772 JVM / NX733J instrumented / lint 0 error，见 `docs/evidence/P1-A-验证记录.md`）；**仍未做**：真实 WorkManager 周期触发、系统杀进程恢复、预算耗尽、撤权真机手工矩阵；MEMORY_MAINTENANCE/BACKUP 未实现（若入队保持 PAUSED/HANDLER_NOT_REGISTERED）；分享 sourceKey 幂等（E-8）未修。P1-A 改动在工作区待提交。
+- **后台可靠性（P1-A，已提交 `3b8f5c6` + CI `51916467495` success，代码完成+自动化验证通过）**：R-01~R-05 已落地（772 JVM / NX733J instrumented / lint 0 error，见 `docs/evidence/P1-A-验证记录.md`）；**仍未做**：真实 WorkManager 周期触发、系统杀进程恢复、预算耗尽、撤权真机手工矩阵；MEMORY_MAINTENANCE/BACKUP 未实现（若入队保持 PAUSED/HANDLER_NOT_REGISTERED）；分享 sourceKey 幂等（E-8）未修。
 - **P1-B 未开始**：Chat 记忆策略 fail-closed（R-06）、WebPageReader DNS 实际连接目标校验（R-09）、来源删除级联（方案 P1-B 项）等隐私与数据生命周期专项未做。
 - **聊天写入预览卡**：写操作审批已在 Agent 工作台达标（A11 Agent 侧），聊天内预览+批准未接（P2）。
 - **备份恢复端到端**：加密容器/导出/预览/恢复代码存在；错误口令、损坏文件、恢复中断、恢复后重建任务与提醒未实测。
