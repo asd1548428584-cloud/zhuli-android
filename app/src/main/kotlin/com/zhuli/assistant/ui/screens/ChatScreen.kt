@@ -1,5 +1,7 @@
 package com.zhuli.assistant.ui.screens
 
+import com.zhuli.assistant.ui.components.accessibleClickable
+
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -368,7 +370,7 @@ private fun ChatWebSourcesCard(state: ChatUiState) {
 @Composable
 private fun ChatWebSourceRow(index: Int, source: ChatWebSourceUi, context: Context) {
     Column(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).clickable {
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).accessibleClickable(onClickLabel = "打开来源链接") {
             openExternalUrl(context, source.url)
         },
     ) {

@@ -1,4 +1,6 @@
-package com.zhuli.assistant.ui.screens
+﻿package com.zhuli.assistant.ui.screens
+
+import com.zhuli.assistant.ui.components.accessibleClickable
 
 import android.content.Context
 import androidx.activity.compose.BackHandler
@@ -284,7 +286,7 @@ private fun SettingsHubCard(
     onClick: () -> Unit,
 ) {
     Card(
-        modifier = Modifier.fillMaxWidth().testTag(tag).clickable(onClick = onClick),
+        modifier = Modifier.fillMaxWidth().testTag(tag).accessibleClickable(onClickLabel = "打开${title}") { onClick() },
     ) {
         Row(
             modifier = Modifier.padding(16.dp),

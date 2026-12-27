@@ -1,4 +1,6 @@
-package com.zhuli.assistant.ui.screens
+﻿package com.zhuli.assistant.ui.screens
+
+import com.zhuli.assistant.ui.components.accessibleClickable
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -122,7 +124,7 @@ fun AgentWorkbenchSection(
                         modifier = Modifier
                             .testTag("agent_message")
                             .padding(top = 4.dp)
-                            .clickable { onClearMessage() },
+                            .accessibleClickable(onClick = onClearMessage, onClickLabel = "清除消息"),
                     )
                 }
             }

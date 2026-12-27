@@ -1,4 +1,6 @@
-package com.zhuli.assistant.ui.screens
+﻿package com.zhuli.assistant.ui.screens
+
+import com.zhuli.assistant.ui.components.accessibleClickable
 
 import android.content.Context
 import android.os.Build
@@ -414,7 +416,7 @@ private fun InboxItemRow(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(onClick = onToggle)
+                .accessibleClickable(onClickLabel = "展开或收起信息箱条目") { onToggle() }
                 .testTag("inbox_item_${item.id}"),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {

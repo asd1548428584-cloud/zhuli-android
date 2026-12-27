@@ -1,4 +1,6 @@
-package com.zhuli.assistant.ui.screens
+﻿package com.zhuli.assistant.ui.screens
+
+import com.zhuli.assistant.ui.components.accessibleClickable
 
 import android.content.Intent
 import android.net.Uri
@@ -154,7 +156,7 @@ fun WebSearchSettingsCard() {
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 6.dp)
-                    .clickable {
+                    .accessibleClickable(onClickLabel = "打开搜索结果链接") {
                         runCatching {
                             context.startActivity(
                                 Intent(Intent.ACTION_VIEW, Uri.parse(hit.url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
