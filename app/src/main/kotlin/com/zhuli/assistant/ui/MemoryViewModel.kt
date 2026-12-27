@@ -13,6 +13,7 @@ import com.zhuli.assistant.core.memory.MemoryCandidate
 import com.zhuli.assistant.core.memory.MemoryCandidateValidator
 import com.zhuli.assistant.core.memory.MemoryChangeKind
 import com.zhuli.assistant.core.memory.MemoryConflictResolver
+import com.zhuli.assistant.core.memory.MemoryDeletionImpact
 import com.zhuli.assistant.core.memory.MemoryDeletionPolicy
 import com.zhuli.assistant.core.memory.MemoryEvidenceRef
 import com.zhuli.assistant.core.memory.MemoryEvidenceRole
@@ -70,6 +71,14 @@ data class MemoryPurgePreviewUi(
     val embeddingCount: Int,
 )
 
+/** 批量彻底清理前的影响预览（只含计数，不包含证据原文）；仅在确认后执行。 */
+data class MemoryBatchPurgePreviewUi(
+    val factIds: Set<String>,
+    val evidenceCount: Int,
+    val revisionCount: Int,
+    val embeddingCount: Int,
+)
+
 /** 候选卡片（UI 投影）。 */
 data class MemoryCandidateUi(
     val id: String,
@@ -110,6 +119,8 @@ data class MemoryUiState(
     val message: String? = null,
     /** 非空时显示彻底删除确认对话框；确认前不执行任何不可逆删除。 */
     val pendingPurge: MemoryPurgePreviewUi? = null,
+    /** 非空时显示批量彻底清理确认对话框；确认前不删除任何数据。 */
+    val pendingBatchPurge: MemoryBatchPurgePreviewUi? = null,
     val providerConfigured: Boolean = false,
     val providerLabel: String = "",
     val embeddingSummary: String = "",
@@ -348,7 +359,7 @@ class MemoryViewModel(private val container: AppContainer) : ViewModel() {
         val ready = handle ?: return
         val repo = memoryRepository ?: return
         if (_uiState.value.busy) return
-        _uiState.update { it.copy(busy = true, message = null, pendingPurge = null) }
+        _uiState.update { it.copy(busy = true, message = null, pendingPurge = null, pendingBatchPurge = null) }
         viewModelScope.launch {
             val fact = withContext(Dispatchers.IO) { repo.getFact(factId) }
             if (fact == null) {
@@ -386,7 +397,7 @@ class MemoryViewModel(private val container: AppContainer) : ViewModel() {
         val ready = handle ?: return
         val repo = memoryRepository ?: return
         if (_uiState.value.busy || factIds.isEmpty()) return
-        _uiState.update { it.copy(busy = true, message = null, pendingPurge = null) }
+        _uiState.update { it.copy(busy = true, message = null, pendingPurge = null, pendingBatchPurge = null) }
         viewModelScope.launch {
             val deleted = withContext(Dispatchers.IO) {
                 var count = 0
@@ -498,6 +509,97 @@ class MemoryViewModel(private val container: AppContainer) : ViewModel() {
                 )
             }
             if (purged) container.notifyDataChanged()
+            refreshAll(ready)
+        }
+    }
+
+    /**
+     * 请求批量彻底清理：只接受 DELETED 墓碑，先加载聚合影响预览；此函数不删除任何数据。
+     * 仅保留仍为 DELETED 的所选 id，其余静默跳过；无有效项时给出提示。
+     */
+    fun requestBatchPurge(factIds: Set<String>) {
+        val repo = memoryRepository ?: return
+        if (_uiState.value.busy || factIds.isEmpty()) return
+        viewModelScope.launch {
+            val preview = try {
+                withContext(Dispatchers.IO) {
+                    val eligible = factIds.filter { id ->
+                        val fact = repo.getFact(id)
+                        fact != null && MemoryDeletionPolicy.canPurge(fact.status)
+                    }
+                    if (eligible.isEmpty()) {
+                        null
+                    } else {
+                        var impact = MemoryDeletionImpact(0, 0, 0)
+                        for (id in eligible) {
+                            impact += repo.deletionImpact(id)
+                        }
+                        MemoryBatchPurgePreviewUi(
+                            factIds = eligible.toSet(),
+                            evidenceCount = impact.evidenceCount,
+                            revisionCount = impact.revisionCount,
+                            embeddingCount = impact.embeddingCount,
+                        )
+                    }
+                }
+            } catch (_: Exception) {
+                null
+            }
+            if (preview == null) {
+                _uiState.update {
+                    it.copy(message = "仅已删除（墓碑）的记忆可彻底清理；记录不存在、状态已变化或读取失败")
+                }
+            } else {
+                _uiState.update { it.copy(pendingBatchPurge = preview, pendingPurge = null, message = null) }
+            }
+        }
+    }
+
+    /** 取消批量彻底清理：仅关闭确认对话框，不动任何数据。 */
+    fun cancelBatchPurge() {
+        _uiState.update { it.copy(pendingBatchPurge = null) }
+    }
+
+    /**
+     * 二次确认后逐条彻底清理：每条重新校验 DELETED 并走 deleteFactPhysically 的数据层守卫，
+     * 成功条数与未执行条数分别统计；非跨行事务，部分成功也会刷新并如实提示。
+     */
+    fun confirmBatchPurge() {
+        val ready = handle ?: return
+        val repo = memoryRepository ?: return
+        val pending = _uiState.value.pendingBatchPurge ?: return
+        if (_uiState.value.busy) return
+        _uiState.update { it.copy(busy = true, message = null) }
+        viewModelScope.launch {
+            val (purged, skipped) = try {
+                withContext(Dispatchers.IO) {
+                    var ok = 0
+                    var failed = 0
+                    for (id in pending.factIds) {
+                        val fact = repo.getFact(id)
+                        if (fact == null || !MemoryDeletionPolicy.canPurge(fact.status)) {
+                            failed++
+                            continue
+                        }
+                        if (repo.deleteFactPhysically(id)) ok++ else failed++
+                    }
+                    ok to failed
+                }
+            } catch (_: Exception) {
+                0 to pending.factIds.size
+            }
+            _uiState.update {
+                it.copy(
+                    busy = false,
+                    pendingBatchPurge = null,
+                    message = when {
+                        purged > 0 && skipped == 0 -> "已彻底清理 $purged 条已删除记忆，证据、修订与向量索引已移除"
+                        purged > 0 -> "已彻底清理 $purged 条，$skipped 条未执行（状态已变化或存储异常）"
+                        else -> "彻底清理未执行：记录不存在、状态已变化或存储异常"
+                    },
+                )
+            }
+            if (purged > 0) container.notifyDataChanged()
             refreshAll(ready)
         }
     }

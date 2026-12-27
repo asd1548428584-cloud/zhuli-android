@@ -30,4 +30,11 @@ class MemoryDeletionPolicyTest {
         assertThat(MemoryDeletionPolicy.canSoftDelete(MemoryStatus.REJECTED)).isFalse()
         assertThat(MemoryDeletionPolicy.canSoftDelete(MemoryStatus.EXPIRED)).isFalse()
     }
+
+    @Test
+    fun impactAggregatesForBatchPurge() {
+        val total = MemoryDeletionImpact(1, 2, 3) + MemoryDeletionImpact(4, 0, 2)
+        assertThat(total).isEqualTo(MemoryDeletionImpact(5, 2, 5))
+        assertThat(total.totalLinkedRows).isEqualTo(12)
+    }
 }

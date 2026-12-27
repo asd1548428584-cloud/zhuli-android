@@ -69,6 +69,9 @@ class MemoryDeletionUiInstrumentedTest {
                     onCorrectFact = { _, _ -> },
                     onDeleteFact = {},
                     onDeleteFacts = {},
+                    onRequestBatchPurge = {},
+                    onConfirmBatchPurge = {},
+                    onCancelBatchPurge = {},
                     onPurgeFact = { purgedId = it },
                     onConfirmPurge = { confirmed++ },
                     onCancelPurge = { cancelled++ },
@@ -122,6 +125,9 @@ class MemoryDeletionUiInstrumentedTest {
                     onCorrectFact = { _, _ -> },
                     onDeleteFact = {},
                     onDeleteFacts = {},
+                    onRequestBatchPurge = {},
+                    onConfirmBatchPurge = {},
+                    onCancelBatchPurge = {},
                     onPurgeFact = {},
                     onConfirmPurge = {},
                     onCancelPurge = {},
@@ -160,6 +166,9 @@ class MemoryDeletionUiInstrumentedTest {
                     onCorrectFact = { _, _ -> },
                     onDeleteFact = {},
                     onDeleteFacts = { deletedIds = it },
+                    onRequestBatchPurge = {},
+                    onConfirmBatchPurge = {},
+                    onCancelBatchPurge = {},
                     onPurgeFact = {},
                     onConfirmPurge = {},
                     onCancelPurge = {},
@@ -192,5 +201,84 @@ class MemoryDeletionUiInstrumentedTest {
         composeRule.onNodeWithTag("memory_batch_confirm").performClick()
         assertEquals(setOf("f-10", "f-11"), deletedIds)
         composeRule.onNodeWithText("批量删除所选记忆？").assertDoesNotExist()
+    }
+
+    @Test
+    fun batchPurgeOnlySelectsDeletedFactsAndConfirmsCallbacks() {
+        var requestedIds: Set<String>? = null
+        var confirmed = 0
+        var cancelled = 0
+        val state = mutableStateOf(
+            MemoryUiState(
+                loading = false,
+                facts = listOf(
+                    fact("f-20", "ACTIVE"),
+                    fact("f-21", "DELETED"),
+                    fact("f-22", "DELETED"),
+                ),
+            ),
+        )
+        composeRule.setContent {
+            MaterialTheme {
+                MemoryScreen(
+                    state = state.value,
+                    onQueryChange = {},
+                    onSearch = {},
+                    onExtractLatest = {},
+                    onRebuildEmbeddings = {},
+                    onAcceptCandidate = {},
+                    onRejectCandidate = {},
+                    onCorrectFact = { _, _ -> },
+                    onDeleteFact = {},
+                    onDeleteFacts = {},
+                    onRequestBatchPurge = { requestedIds = it },
+                    onConfirmBatchPurge = { confirmed++ },
+                    onCancelBatchPurge = { cancelled++ },
+                    onPurgeFact = {},
+                    onConfirmPurge = {},
+                    onCancelPurge = {},
+                    onClearMessage = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("screen_memory")
+            .performScrollToNode(hasTestTag("memory_batch_purge_toggle"))
+        composeRule.onNodeWithTag("memory_batch_purge_toggle").performClick()
+        composeRule.onNodeWithTag("screen_memory")
+            .performScrollToNode(hasTestTag("memory_fact_f-21_select"))
+        composeRule.onNodeWithTag("memory_fact_f-21_select").performClick()
+        composeRule.onNodeWithTag("screen_memory")
+            .performScrollToNode(hasTestTag("memory_fact_f-22_select"))
+        composeRule.onNodeWithTag("memory_fact_f-22_select").performClick()
+        // 批量彻底清理只允许选择 DELETED 事实，ACTIVE 不出现选择框。
+        composeRule.onNodeWithTag("screen_memory")
+            .performScrollToNode(hasTestTag("memory_fact_f-20"))
+        composeRule.onNodeWithTag("memory_fact_f-20_select").assertDoesNotExist()
+
+        composeRule.onNodeWithTag("screen_memory")
+            .performScrollToNode(hasTestTag("memory_batch_purge_request"))
+        composeRule.onNodeWithTag("memory_batch_purge_request").performClick()
+        assertEquals(setOf("f-21", "f-22"), requestedIds)
+        assertNull(state.value.pendingBatchPurge)
+
+        // ViewModel 聚合影响预览后更新状态；确认前不触发确认回调。
+        state.value = state.value.copy(
+            pendingBatchPurge = MemoryBatchPurgePreviewUi(
+                factIds = setOf("f-21", "f-22"),
+                evidenceCount = 5,
+                revisionCount = 4,
+                embeddingCount = 2,
+            ),
+        )
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("彻底清理所选记忆？").assertExists()
+        composeRule.onNodeWithText("2 条已删除记忆", substring = true).assertExists()
+        assertEquals(0, confirmed)
+
+        composeRule.onNodeWithTag("memory_batch_purge_confirm").performClick()
+        assertEquals(1, confirmed)
+        composeRule.onNodeWithTag("memory_batch_purge_cancel").performClick()
+        assertEquals(1, cancelled)
     }
 }

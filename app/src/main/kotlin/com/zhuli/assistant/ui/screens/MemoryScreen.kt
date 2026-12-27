@@ -50,17 +50,24 @@ fun MemoryScreen(
     onCorrectFact: (String, String) -> Unit,
     onDeleteFact: (String) -> Unit,
     onDeleteFacts: (Set<String>) -> Unit,
+    onRequestBatchPurge: (Set<String>) -> Unit,
+    onConfirmBatchPurge: () -> Unit,
+    onCancelBatchPurge: () -> Unit,
     onPurgeFact: (String) -> Unit,
     onConfirmPurge: () -> Unit,
     onCancelPurge: () -> Unit,
     onClearMessage: () -> Unit,
 ) {
     val editing = remember { mutableStateMapOf<String, String>() }
-    val selectionMode = remember { mutableStateOf(false) }
+    // 0=未选择，1=批量软删除（仅 ACTIVE），2=批量彻底清理（仅 DELETED）。
+    val batchMode = remember { mutableStateOf(0) }
     val selected = remember { mutableStateMapOf<String, Boolean>() }
     val confirmBatch = remember { mutableStateOf(false) }
-    val activeFacts = state.facts.take(50).filter { it.status == "ACTIVE" }
+    val visibleFacts = state.facts.take(50)
+    val activeFacts = visibleFacts.filter { it.status == "ACTIVE" }
+    val deletedFacts = visibleFacts.filter { it.status == "DELETED" }
     val selectedActiveIds = activeFacts.filter { selected[it.id] == true }.map { it.id }.toSet()
+    val selectedDeletedIds = deletedFacts.filter { selected[it.id] == true }.map { it.id }.toSet()
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier.fillMaxSize().testTag("screen_memory"),
@@ -112,42 +119,88 @@ fun MemoryScreen(
 
         item { SectionHeader(title = "事实管理", subtitle = "共 ${state.facts.size} 条，最多展示 50 条") }
         item {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                TextButton(
-                    onClick = {
-                        selectionMode.value = !selectionMode.value
-                        if (!selectionMode.value) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    TextButton(
+                        onClick = {
+                            batchMode.value = if (batchMode.value == 1) 0 else 1
                             selected.clear()
                             confirmBatch.value = false
-                        }
-                    },
-                    enabled = !state.busy,
-                    modifier = Modifier.testTag("memory_batch_toggle"),
-                ) {
-                    Text(if (selectionMode.value) "退出批量" else "批量选择")
-                }
-                if (selectionMode.value) {
-                    Text(
-                        "已选 ${selectedActiveIds.size} 条",
-                        style = MaterialTheme.typography.labelMedium,
-                        modifier = Modifier.testTag("memory_batch_count"),
-                    )
-                    TextButton(
-                        onClick = { activeFacts.forEach { selected[it.id] = true } },
-                        enabled = !state.busy && activeFacts.isNotEmpty(),
-                        modifier = Modifier.testTag("memory_batch_select_all"),
+                        },
+                        enabled = !state.busy,
+                        modifier = Modifier.testTag("memory_batch_toggle"),
                     ) {
-                        Text("全选")
+                        Text(if (batchMode.value == 1) "退出批量" else "批量选择")
                     }
-                    OutlinedButton(
-                        onClick = { confirmBatch.value = true },
-                        enabled = !state.busy && selectedActiveIds.isNotEmpty(),
-                        modifier = Modifier.testTag("memory_batch_delete"),
+                    if (deletedFacts.isNotEmpty() || batchMode.value == 2) {
+                        TextButton(
+                            onClick = {
+                                batchMode.value = if (batchMode.value == 2) 0 else 2
+                                selected.clear()
+                                confirmBatch.value = false
+                            },
+                            enabled = !state.busy,
+                            modifier = Modifier.testTag("memory_batch_purge_toggle"),
+                        ) {
+                            Text(if (batchMode.value == 2) "退出清理" else "清理已删除")
+                        }
+                    }
+                }
+                if (batchMode.value == 1) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Text("删除所选")
+                        Text(
+                            "已选 ${selectedActiveIds.size} 条",
+                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.testTag("memory_batch_count"),
+                        )
+                        TextButton(
+                            onClick = { activeFacts.forEach { selected[it.id] = true } },
+                            enabled = !state.busy && activeFacts.isNotEmpty(),
+                            modifier = Modifier.testTag("memory_batch_select_all"),
+                        ) {
+                            Text("全选")
+                        }
+                        OutlinedButton(
+                            onClick = { confirmBatch.value = true },
+                            enabled = !state.busy && selectedActiveIds.isNotEmpty(),
+                            modifier = Modifier.testTag("memory_batch_delete"),
+                        ) {
+                            Text("删除所选")
+                        }
+                    }
+                }
+                if (batchMode.value == 2) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            "已选 ${selectedDeletedIds.size} 条",
+                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.testTag("memory_batch_purge_count"),
+                        )
+                        TextButton(
+                            onClick = { deletedFacts.forEach { selected[it.id] = true } },
+                            enabled = !state.busy && deletedFacts.isNotEmpty(),
+                            modifier = Modifier.testTag("memory_batch_purge_select_all"),
+                        ) {
+                            Text("全选")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                if (selectedDeletedIds.isNotEmpty()) onRequestBatchPurge(selectedDeletedIds)
+                            },
+                            enabled = !state.busy && selectedDeletedIds.isNotEmpty(),
+                            modifier = Modifier.testTag("memory_batch_purge_request"),
+                        ) {
+                            Text("彻底清理所选")
+                        }
                     }
                 }
             }
@@ -171,7 +224,8 @@ fun MemoryScreen(
                 isEditing = editing.containsKey(fact.id),
                 onCancelCorrection = { editing.remove(fact.id) },
                 onDelete = { onDeleteFact(fact.id) },
-                showSelect = selectionMode.value && fact.status == "ACTIVE",
+                showSelect = (batchMode.value == 1 && fact.status == "ACTIVE") ||
+                    (batchMode.value == 2 && fact.status == "DELETED"),
                 selected = selected[fact.id] == true,
                 onToggleSelect = { selected[fact.id] = !(selected[fact.id] ?: false) },
                 onPurge = { onPurgeFact(fact.id) },
@@ -219,6 +273,49 @@ fun MemoryScreen(
             )
         }
 
+        state.pendingBatchPurge?.let { pending ->
+            AlertDialog(
+                onDismissRequest = onCancelBatchPurge,
+                title = { Text("彻底清理所选记忆？") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            "此操作不可恢复。将永久删除 ${pending.factIds.size} 条已删除记忆，以及关联的 " +
+                                "${pending.evidenceCount} 条证据、${pending.revisionCount} 条修订和 " +
+                                "${pending.embeddingCount} 条向量索引。",
+                        )
+                        Text(
+                            "仅已软删除（墓碑）的记忆会执行；点「取消」不会改动任何数据。",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            batchMode.value = 0
+                            selected.clear()
+                            onConfirmBatchPurge()
+                        },
+                        enabled = !state.busy,
+                        modifier = Modifier.testTag("memory_batch_purge_confirm"),
+                    ) {
+                        Text("确认彻底清理")
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = onCancelBatchPurge,
+                        enabled = !state.busy,
+                        modifier = Modifier.testTag("memory_batch_purge_cancel"),
+                    ) {
+                        Text("取消")
+                    }
+                },
+            )
+        }
+
         if (confirmBatch.value) {
             AlertDialog(
                 onDismissRequest = { confirmBatch.value = false },
@@ -241,7 +338,7 @@ fun MemoryScreen(
                         onClick = {
                             val ids = selectedActiveIds
                             confirmBatch.value = false
-                            selectionMode.value = false
+                            batchMode.value = 0
                             selected.clear()
                             if (ids.isNotEmpty()) onDeleteFacts(ids)
                         },

@@ -10,6 +10,13 @@ data class MemoryDeletionImpact(
 ) {
     val totalLinkedRows: Int get() = evidenceCount + revisionCount + embeddingCount
 
+    /** 批量彻底删除的影响预览聚合。 */
+    operator fun plus(other: MemoryDeletionImpact): MemoryDeletionImpact = MemoryDeletionImpact(
+        evidenceCount = evidenceCount + other.evidenceCount,
+        revisionCount = revisionCount + other.revisionCount,
+        embeddingCount = embeddingCount + other.embeddingCount,
+    )
+
     companion object {
         val EMPTY = MemoryDeletionImpact(0, 0, 0)
     }
