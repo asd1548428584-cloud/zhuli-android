@@ -33,6 +33,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.zhuli.assistant.capability.AiCapabilityProvider
 import com.zhuli.assistant.core.data.repository.SettingEntry
@@ -182,7 +186,13 @@ private fun SettingsHome(state: AppUiState, onOpen: (SettingsPage) -> Unit) {
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item { Text("设置", style = MaterialTheme.typography.headlineSmall) }
+        item {
+            Text(
+                "设置",
+                style = MaterialTheme.typography.headlineSmall,
+                modifier = Modifier.testTag("settings_title").semantics { heading() },
+            )
+        }
         item { SettingsMessage(state) }
         item {
             SettingsHubCard(
@@ -259,7 +269,9 @@ private fun SettingsMessage(state: AppUiState) {
             state.actionMessage,
             color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
             style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.testTag("settings_message"),
+            modifier = Modifier
+                .testTag("settings_message")
+                .semantics { liveRegion = LiveRegionMode.Polite },
         )
     }
 }

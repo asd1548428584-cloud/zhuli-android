@@ -36,6 +36,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.zhuli.assistant.BuildConfig
 import com.zhuli.assistant.core.model.capability.CapabilityRecord
@@ -86,7 +88,13 @@ fun WorkbenchScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item { Text("计划", style = MaterialTheme.typography.headlineSmall) }
+        item {
+            Text(
+                "计划",
+                style = MaterialTheme.typography.headlineSmall,
+                modifier = Modifier.testTag("workbench_title").semantics { heading() },
+            )
+        }
 
         when {
             state.booting -> item {

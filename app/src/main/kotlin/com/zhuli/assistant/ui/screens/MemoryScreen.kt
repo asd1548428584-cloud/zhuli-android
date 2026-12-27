@@ -26,6 +26,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.zhuli.assistant.ui.MemoryCandidateUi
 import com.zhuli.assistant.ui.MemoryFactUi
@@ -87,7 +91,8 @@ fun MemoryScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier
                             .weight(1f)
-                            .testTag("memory_message"),
+                            .testTag("memory_message")
+                            .semantics { liveRegion = LiveRegionMode.Polite },
                     )
                     TextButton(onClick = onClearMessage) {
                         Text("清除")
@@ -365,7 +370,11 @@ fun MemoryScreen(
 @Composable
 private fun MemoryHeader(state: MemoryUiState) {
     Column(modifier = Modifier.fillMaxWidth()) {
-        Text("记忆", style = MaterialTheme.typography.headlineSmall)
+        Text(
+            "记忆",
+            style = MaterialTheme.typography.headlineSmall,
+            modifier = Modifier.testTag("memory_title").semantics { heading() },
+        )
         Text(
             buildString {
                 append("事实 ${state.facts.count { it.status == "ACTIVE" }} · 候选 ${state.candidates.count { it.status == "CANDIDATE" }} · 来源 ${state.sources.size}")

@@ -21,6 +21,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import com.zhuli.assistant.ui.screens.ChatScreen
 import com.zhuli.assistant.ui.screens.MemoryScreen
@@ -105,7 +106,11 @@ fun ZhuliApp(
             CenterAlignedTopAppBar(
                 title = {
                     Column {
-                        Text("zhuli", style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            "zhuli",
+                            style = MaterialTheme.typography.titleLarge,
+                            modifier = Modifier.semantics { heading() },
+                        )
                         Text(
                             "${BuildConfig.VERSION_NAME} · 本地优先的个人助手",
                             style = MaterialTheme.typography.labelSmall,
