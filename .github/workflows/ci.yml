@@ -68,7 +68,16 @@ jobs:
         run: |
           ./gradlew --no-daemon --console=plain \
             :app:assembleRelease \
+            :app:bundleRelease \
             :app:lintVitalRelease
+
+      - name: Release AAB existence gate
+        run: |
+          set -euo pipefail
+          AAB=app/build/outputs/bundle/release/app-release.aab
+          test -f "$AAB"
+          test -s "$AAB"
+          ls -lh "$AAB"
 
       - name: Release APK 16 KB static gate
         run: |
@@ -90,5 +99,6 @@ jobs:
             app/build/reports/lint-results*.html
             app/build/outputs/apk/debug/app-debug.apk
             app/build/outputs/apk/release/app-release-unsigned.apk
+            app/build/outputs/bundle/release/app-release.aab
             app/build/outputs/mapping/release/mapping.txt
           if-no-files-found: ignore

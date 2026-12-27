@@ -19,7 +19,8 @@ import kotlinx.coroutines.launch
  *
  * - 稍后 15 或 60 分钟：提醒回到 PENDING，更新时间并重新注册闹钟；
  * - 忽略：提醒置为 DISMISSED，取消闹钟并不再进入主动扫描；
- * - 两种反馈都会收起通知、写固定码诊断（只含提醒 ID，不含标题正文）并通知 UI 刷新。
+ * - 完成（P6-2）：提醒置为 FIRED 并记完成时间，取消闹钟；
+ * - 所有反馈都会收起通知、写固定码诊断（只含提醒 ID，不含标题正文）并通知 UI 刷新。
  */
 class ProactiveActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -37,7 +38,7 @@ class ProactiveActionReceiver : BroadcastReceiver() {
 
     private suspend fun handleAction(context: Context, intent: Intent) {
         val action = intent.action ?: return
-        if (action != ACTION_SNOOZE && action != ACTION_DISMISS) return
+        if (action != ACTION_SNOOZE && action != ACTION_DISMISS && action != ACTION_COMPLETE) return
         val reminderId = intent.getStringExtra(EXTRA_REMINDER_ID)?.takeIf { it.isNotBlank() } ?: return
         val app = context.applicationContext as? ZhuliApplication ?: return
         val handle = ((app.container.current() ?: app.container.bootstrap()) as? AppContainer.BootOutcome.Ready)?.handle
@@ -80,6 +81,18 @@ class ProactiveActionReceiver : BroadcastReceiver() {
                     mapOf("reminderId" to reminderId),
                 )
             }
+
+            ACTION_COMPLETE -> {
+                val completed = ProactiveNotificationFeedback.completed(reminder, now)
+                repository.save(completed)
+                ReminderScheduler(context).cancel(reminderId)
+                handle.diagnostics.record(
+                    DiagnosticSeverity.INFO,
+                    ProactiveScanPolicy.CATEGORY,
+                    ProactiveScanPolicy.COMPLETED_CODE,
+                    mapOf("reminderId" to reminderId),
+                )
+            }
         }
 
         runCatching {
@@ -93,6 +106,7 @@ class ProactiveActionReceiver : BroadcastReceiver() {
     companion object {
         const val ACTION_SNOOZE: String = "com.zhuli.assistant.proactive.ACTION_SNOOZE"
         const val ACTION_DISMISS: String = "com.zhuli.assistant.proactive.ACTION_DISMISS"
+        const val ACTION_COMPLETE: String = "com.zhuli.assistant.proactive.ACTION_COMPLETE"
         const val EXTRA_REMINDER_ID: String = "zhuli.extra.proactiveReminderId"
         const val EXTRA_SNOOZE_MINUTES: String = "zhuli.extra.proactiveSnoozeMinutes"
 

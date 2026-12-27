@@ -10,6 +10,8 @@ data class ExistingCalendarEvent(
     val beginMillis: Long,
     val endMillis: Long,
     val allDay: Boolean,
+    /** 重复规则（RRULE）；为空表示单次事件。重复事件的“单次改期”会改写整条规则，默认拒绝改时间。 */
+    val rrule: String? = null,
 )
 
 sealed interface CalendarUpdateOutcome {
@@ -33,7 +35,7 @@ sealed interface CalendarUpdateOutcome {
  * - 至少提供 title/description/begin/end 之一；
  * - title 提供时不得为空白；description 提供空串表示清空；所有字符串都会去掉首尾空白；
  * - 只改标题/描述时不重新校验时间（允许整理历史日程说明）；修改任一时间字段时必须：
- *   事件不是全天、新区间是未来正长度、不与现有其他日程冲突；
+ *   事件不是全天、不是重复事件（有 RRULE）、新区间是未来正长度、不与现有其他日程冲突；
  * - 冲突检查排除被更新事件自身；
  * - 不推测参数：无法解析的时间/非法 id 由工具层用固定码拒绝。
  */
@@ -73,6 +75,12 @@ object CalendarUpdatePolicy {
                 return CalendarUpdateOutcome.Rejected(
                     "UNSUPPORTED_ALL_DAY_EVENT",
                     "暂不支持修改全天事件的时间；可只修改标题或描述",
+                )
+            }
+            if (!existing.rrule.isNullOrBlank()) {
+                return CalendarUpdateOutcome.Rejected(
+                    "UNSUPPORTED_RECURRING_EVENT",
+                    "暂不支持修改重复事件的时间（会改写整条重复规则）；可只修改标题或描述",
                 )
             }
             val rejection = AgentTimeGuard.validateEventWindow(newBegin, newEnd, nowMillis)

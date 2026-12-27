@@ -81,6 +81,24 @@ class CreateReminderTool(
                 code = "INVALID_AT_TIME",
             )
         }
+        // P2-C4：leadMinutes 表示相对“事件开始时间（atEpochMillis）”提前多少分钟提醒；
+        // 未提供时与既有行为一致（atEpochMillis 即触发时间）。
+        val leadArg = args["leadMinutes"]?.trim()?.takeIf { it.isNotEmpty() }
+        val triggerAtMillis: Long
+        var leadMinutes = 0
+        if (leadArg != null) {
+            when (val lead = ReminderLeadPolicy.plan(atEpochMillis, leadArg, now)) {
+                is ReminderLeadOutcome.Rejected ->
+                    return AgentToolResult(ok = false, summary = lead.summary, code = lead.code)
+                is ReminderLeadOutcome.Planned -> {
+                    triggerAtMillis = lead.triggerAtMillis
+                    leadMinutes = lead.leadMinutes
+                }
+            }
+        } else {
+            triggerAtMillis = atEpochMillis
+        }
+        val leadNote = if (leadMinutes > 0) "（提前 $leadMinutes 分钟）" else ""
         return try {
             // R-05：稳定字符串 ID（rem-<uuid>），与 Repository / Scheduler / Receiver 全链路一致。
             val reminderId = idGenerator()
@@ -89,7 +107,7 @@ class CreateReminderTool(
                     id = reminderId,
                     title = title,
                     body = body,
-                    triggerAt = atEpochMillis,
+                    triggerAt = triggerAtMillis,
                     status = com.zhuli.assistant.core.data.repository.ReminderStatus.PENDING,
                     sourceId = null,
                     createdAt = now,
@@ -101,7 +119,7 @@ class CreateReminderTool(
             )
             // A28/A42：写入后回读校验，确认提醒确实持久化且触发时间一致。
             val persisted = reminderRepository.get(reminderId)
-            if (persisted == null || persisted.triggerAt != atEpochMillis) {
+            if (persisted == null || persisted.triggerAt != triggerAtMillis) {
                 return AgentToolResult(
                     ok = false,
                     summary = "提醒写入后回读校验失败（未持久化或时间不一致）",
@@ -109,17 +127,17 @@ class CreateReminderTool(
                     externalReference = reminderId,
                 )
             }
-            val result = ReminderScheduler(context).schedule(reminderId, atEpochMillis, title)
+            val result = ReminderScheduler(context).schedule(reminderId, triggerAtMillis, title)
             when (result) {
                 ScheduleResult.SCHEDULED_EXACT -> AgentToolResult(
                     ok = true,
-                    summary = "已创建提醒「$title」并按精确闹钟注册",
+                    summary = "已创建提醒「$title」${leadNote}并按精确闹钟注册",
                     externalReference = reminderId,
                 )
 
                 ScheduleResult.SCHEDULED_APPROXIMATE -> AgentToolResult(
                     ok = true,
-                    summary = "已创建提醒「$title」；精确闹钟权限未授予，已降级为非精确闹钟（时间可能偏差数分钟）",
+                    summary = "已创建提醒「$title」${leadNote}；精确闹钟权限未授予，已降级为非精确闹钟（时间可能偏差数分钟）",
                     externalReference = reminderId,
                 )
 

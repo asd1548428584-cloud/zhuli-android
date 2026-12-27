@@ -10,17 +10,23 @@ import com.zhuli.assistant.core.model.diagnostics.DiagnosticSeverity
 import com.zhuli.assistant.core.model.secret.SecretStoreOutcome
 import com.zhuli.assistant.core.privacy.egress.EgressGateway
 import com.zhuli.assistant.core.brief.BriefKind
+import com.zhuli.assistant.learning.BriefAiService
 import com.zhuli.assistant.learning.BriefService
+import com.zhuli.assistant.learning.BriefSource
 import com.zhuli.assistant.learning.BriefHistoryEntry
 import com.zhuli.assistant.learning.BriefHistoryStore
 import com.zhuli.assistant.learning.BriefHistoryCrypto
-import com.zhuli.assistant.learning.BriefSource
+import com.zhuli.assistant.backup.BackupExportResult
+import com.zhuli.assistant.backup.BackupService
 import com.zhuli.assistant.di.AppContainer
 import com.zhuli.assistant.memory.EmbeddingIndexService
+import com.zhuli.assistant.memory.LocalPreferenceFilter
 import com.zhuli.assistant.memory.MemoryApiAccessPolicy
 import com.zhuli.assistant.memory.MemoryExtractionService
 import com.zhuli.assistant.proactive.AndroidProactiveNotifier
 import com.zhuli.assistant.proactive.ProactiveScanService
+import com.zhuli.assistant.proactive.ProactiveSuggestionPolicy
+import com.zhuli.assistant.platform.capture.CalendarReader
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -43,6 +49,7 @@ object AppJobHandlers {
         BackgroundRuntime.Handlers.register(JobType.DAILY_BRIEF, BriefHandler(container, weekly = false))
         BackgroundRuntime.Handlers.register(JobType.WEEKLY_REPORT, BriefHandler(container, weekly = true))
         BackgroundRuntime.Handlers.register(JobType.PROACTIVE_SCAN, ProactiveScanHandler(container))
+        BackgroundRuntime.Handlers.register(JobType.BACKUP, BackupHandler(container))
     }
 
     private fun memoryRepository(handle: AppContainer.Bootstrapped) = MemoryRepository(
@@ -65,6 +72,25 @@ object AppJobHandlers {
                 ?: return BackgroundRuntime.JobResult.Fail("MISSING_SOURCE_ID")
             val handle = (container.bootstrap() as? AppContainer.BootOutcome.Ready)?.handle
                 ?: return BackgroundRuntime.JobResult.RetryWait("BOOTSTRAP_NOT_READY")
+            // P4-C3：本地低风险预筛。仅对 CHAT 来源生效：寒暄/致谢/纯标点/过短无数字的文本直接跳过抽取，
+            // 不调用模型、不消耗预算；非 CHAT 来源（外部采集）不做本地跳过。
+            val isChatSource = handle.sources.get(sourceId)?.sourceType?.equals("CHAT", ignoreCase = true) == true
+            if (isChatSource) {
+                val chatText = handle.sources.get(sourceId)?.contentText.orEmpty()
+                val skipReason = LocalPreferenceFilter.skipReason(chatText)
+                if (skipReason != null) {
+                    runCatching {
+                        handle.diagnostics.record(
+                            DiagnosticSeverity.INFO,
+                            "MEMORY_EXTRACT",
+                            "EXTRACT_SKIPPED_LOCAL",
+                            mapOf("reason" to skipReason),
+                        )
+                    }
+                    reporter.report(1, 1, sourceId)
+                    return BackgroundRuntime.JobResult.Success
+                }
+            }
             val service = MemoryExtractionService(
                 chatClient = container.chatClient,
                 memoryRepository = memoryRepository(handle),
@@ -78,7 +104,6 @@ object AppJobHandlers {
             reporter.report(0, 1, sourceId)
             // A08：仅对“对话来源(CHAT)”走保守自动保存（用户本人明确陈述的低风险事实）；
             // 外部采集来源仍只生成候选，需人工确认。
-            val isChatSource = handle.sources.get(sourceId)?.sourceType?.equals("CHAT", ignoreCase = true) == true
             val outcome = service.extractFromSource(sourceId, autoSave = isChatSource)
             reporter.report(1, 1, sourceId)
             // A38：追加快递运单采集（从该来源文本解析并 upsert），失败不影响既有抽取结果。
@@ -227,13 +252,33 @@ object AppJobHandlers {
                 ?: return BackgroundRuntime.JobResult.RetryWait("BOOTSTRAP_NOT_READY")
             val service = BriefService()
             val kind = if (weekly) BriefKind.WEEKLY else BriefKind.DAILY
-            // 本地模板生成（不调用模型、不编造数字）；AI 润色在用户手动触发路径。
+            // P6-C3：分层生成 —— 有 Provider/Key 且预算允许时用 AI 总结；无 Provider/无 Key/预算/隐私阻断时
+            // BriefAiService 自身回退本地模板并标注原因；这里再兜底一次本地模板，保证任务不因模型失败而失败。
+            val aiService = BriefAiService(
+                chatClient = container.chatClient,
+                providerRepository = handle.providers,
+                usage = handle.usage,
+                settings = handle.settings,
+                diagnostics = handle.diagnostics,
+                briefService = service,
+                memoryApiAccess = MemoryApiAccessPolicy(
+                    memoryRepository = memoryRepository(handle),
+                    sourceRepository = handle.sources,
+                    dataSourceConfig = handle.dataSourceConfig,
+                ),
+            )
+            val generated = runCatching { aiService.generate(kind, handle) }.getOrNull()
+            val text = generated?.text ?: service.composeLocal(kind, service.collect(kind, handle))
+            val source = generated?.source ?: BriefSource.LOCAL_FALLBACK
+            val label = generated?.label ?: "定时生成（本地模板）"
             // 生成/落盘/完成三段分离交给 [runBriefJob]：只有 append 真正成功才返回 Success。
             return runBriefJob(
                 weekly = weekly,
-                compose = { service.composeLocal(kind, service.collect(kind, handle)) },
+                compose = { text },
                 appendHistory = defaultBriefHistoryAppend(container),
                 reporter = reporter,
+                source = source,
+                label = label,
             )
         }
     }
@@ -252,13 +297,117 @@ object AppJobHandlers {
                 ?: return BackgroundRuntime.JobResult.RetryWait("BOOTSTRAP_NOT_READY")
             reporter.report(0, 1, null)
             return try {
-                ProactiveScanService().scan(handle, AndroidProactiveNotifier(container.appContext()))
+                ProactiveScanService(
+                    calendarEventsProvider = {
+                        CalendarReader(container.appContext())
+                            .readUpcoming(daysAhead = 1, limit = 50)
+                            .map { event ->
+                                ProactiveSuggestionPolicy.CalendarWindowEvent(
+                                    id = event.id,
+                                    title = event.title?.takeIf { it.isNotBlank() } ?: "（无标题）",
+                                    startMillis = event.startMillis,
+                                    endMillis = event.endMillis,
+                                )
+                            }
+                    },
+                ).scan(handle, AndroidProactiveNotifier(container.appContext()))
                 reporter.report(1, 1, null)
                 BackgroundRuntime.JobResult.Success
             } catch (_: Exception) {
                 BackgroundRuntime.JobResult.Fail("PROACTIVE_SCAN_FAILED")
             }
         }
+    }
+
+    /**
+     * P9：本地定时恢复点（[JobType.BACKUP]）。
+     *
+     * 使用设备内随机口令（存入 SecretStore 的 `backup.local.passphrase`，32 字节随机）
+     * 加密一份当前数据库逻辑快照，写 `filesDir/backups/local_zhuli_<时间戳>.zlb`，清单记为 LOCAL_RECOVERY。
+     * 只用于同设备内恢复/排障，不能让用户在其他设备解密（用户跨设备迁移仍走「备份导出」自己设口令）。
+     * 只保留最近 [MAX_LOCAL_RECOVERY_POINTS] 份，旧的本地恢复点删除；不调用网络、不消耗模型预算。
+     * 口令不可用/导出失败一律返回固定码（Paused / RetryWait），绝不假成功。
+     */
+    private class BackupHandler(private val container: AppContainer) : BackgroundRuntime.JobHandler {
+        override suspend fun handle(
+            job: com.zhuli.assistant.core.data.db.BackgroundJobEntity,
+            context: BackgroundRuntime.JobContext,
+            reporter: BackgroundRuntime.JobProgressReporter,
+        ): BackgroundRuntime.JobResult {
+            val handle = (container.bootstrap() as? AppContainer.BootOutcome.Ready)?.handle
+                ?: return BackgroundRuntime.JobResult.RetryWait("BOOTSTRAP_NOT_READY")
+            reporter.report(0, 3, null)
+            val passphrase = runCatching { loadOrCreateBackupPassphrase(container) }.getOrNull()
+                ?: return BackgroundRuntime.JobResult.Paused(CODE_BACKUP_KEY_UNAVAILABLE)
+            reporter.report(1, 3, null)
+            val outcome = runCatching {
+                BackupService(container.appContext()).exportLocalRecovery(handle, passphrase)
+            }.getOrNull()
+            reporter.report(2, 3, null)
+            return when (outcome) {
+                is BackupExportResult.Success -> {
+                    runCatching { pruneLocalRecoveryPoints(container, keep = MAX_LOCAL_RECOVERY_POINTS) }
+                    runCatching {
+                        handle.diagnostics.record(
+                            DiagnosticSeverity.INFO,
+                            CODE_BACKUP_CATEGORY,
+                            CODE_BACKUP_COMPLETED,
+                            mapOf("bytes" to outcome.sizeBytes.toString()),
+                        )
+                    }
+                    reporter.report(3, 3, null)
+                    BackgroundRuntime.JobResult.Success
+                }
+
+                is BackupExportResult.Failed -> BackgroundRuntime.JobResult.RetryWait(outcome.code)
+                null -> BackgroundRuntime.JobResult.RetryWait(CODE_BACKUP_EXPORT_FAILED)
+            }
+        }
+    }
+
+    const val CODE_BACKUP_CATEGORY: String = "BACKUP"
+    const val CODE_BACKUP_KEY_UNAVAILABLE: String = "BACKUP_KEY_UNAVAILABLE"
+    const val CODE_BACKUP_EXPORT_FAILED: String = "BACKUP_LOCAL_EXPORT_FAILED"
+    const val CODE_BACKUP_COMPLETED: String = "BACKUP_LOCAL_COMPLETED"
+
+    /** 本地自动恢复点最多保留的份数（更早的每日恢复点自动清理）。 */
+    const val MAX_LOCAL_RECOVERY_POINTS: Int = 3
+
+    private const val BACKUP_PASSPHRASE_ALIAS: String = "backup.local.passphrase"
+    private const val LOCAL_RECOVERY_PREFIX: String = "local_zhuli_"
+
+    /**
+     * 读取或创建设备本地备份口令（32 字节随机，Base64 URL 无换行）。
+     * SecretStore 读失败/写失败都返回 null，调用方按「密钥不可用」暂停，不生成弱口令。
+     */
+    internal fun loadOrCreateBackupPassphrase(container: AppContainer): CharArray? {
+        when (val existing = container.secretStore.get(BACKUP_PASSPHRASE_ALIAS)) {
+            is SecretStoreOutcome.Ok -> existing.value?.takeIf { it.isNotBlank() }?.let { return it.toCharArray() }
+            is SecretStoreOutcome.Failed -> return null
+        }
+        val bytes = ByteArray(32).also { java.security.SecureRandom().nextBytes(it) }
+        val value = android.util.Base64.encodeToString(
+            bytes,
+            android.util.Base64.NO_WRAP or android.util.Base64.URL_SAFE,
+        )
+        return when (container.secretStore.put(BACKUP_PASSPHRASE_ALIAS, value)) {
+            is SecretStoreOutcome.Ok -> value.toCharArray()
+            is SecretStoreOutcome.Failed -> null
+        }
+    }
+
+    /** 只保留最近 [keep] 份本地自动恢复点（按文件名时间戳倒序）；绝不碰用户导出文件。 */
+    internal fun pruneLocalRecoveryPoints(container: AppContainer, keep: Int): Int {
+        val dir = java.io.File(container.appContext().filesDir, "backups")
+        val files = dir.listFiles { file ->
+            file.isFile && file.name.startsWith(LOCAL_RECOVERY_PREFIX) && file.name.endsWith(".zlb")
+        } ?: return 0
+        val sorted = files.sortedByDescending { it.name }
+        var removed = 0
+        sorted.drop(keep.coerceAtLeast(0)).forEach { stale ->
+            if (stale.delete()) removed++
+        }
+        return removed
     }
 
     const val EMBEDDING_MODEL_ID: String = "embedding.model_id"
@@ -296,6 +445,8 @@ object AppJobHandlers {
         compose: suspend () -> String,
         appendHistory: suspend (BriefHistoryEntry) -> Unit,
         reporter: BackgroundRuntime.JobProgressReporter,
+        source: BriefSource = BriefSource.LOCAL_FALLBACK,
+        label: String = "定时生成（本地模板）",
     ): BackgroundRuntime.JobResult {
         reporter.report(0, 1, null)
 
@@ -307,8 +458,8 @@ object AppJobHandlers {
         val entry = BriefHistoryEntry(
             kind = if (weekly) "WEEKLY" else "DAILY",
             text = text,
-            source = BriefSource.LOCAL_FALLBACK.name,
-            label = "定时生成（本地模板）",
+            source = source.name,
+            label = label,
             createdAt = System.currentTimeMillis(),
         )
         val appended = try {

@@ -12,6 +12,8 @@ data class ExperienceMatch(
     val score: Double,
     val content: String,
     val requiresPerStepApproval: Boolean,
+    /** P5-C2：脱敏后的参数模式摘要（工具链顺序）；空串表示无可用证据。 */
+    val pattern: String = "",
 )
 
 /**
@@ -48,6 +50,7 @@ object ExperienceMatcher {
                     score = score,
                     content = record.content.take(MAX_CONTEXT_CHARS),
                     requiresPerStepApproval = experienceRequiresApproval(record.sourceEvidenceJson),
+                    pattern = ExperiencePatternPolicy.summarizeFromEvidence(record.sourceEvidenceJson),
                 )
             }
             .sortedWith(compareByDescending<ExperienceMatch> { it.score }.thenBy { it.id })

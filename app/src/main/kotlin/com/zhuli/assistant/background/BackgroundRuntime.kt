@@ -407,6 +407,26 @@ object BackgroundRuntime {
         }.getOrNull()
     }
 
+    /**
+     * P9：每天幂等入队一次本地自动恢复点（[JobType.BACKUP]）。
+     * 纯本地加密导出，不需要网络、不消耗模型预算；同一天重复调用不会重复入队。
+     */
+    suspend fun ensureBackupScheduled(handle: AppContainer.Bootstrapped): String? {
+        val jobs = BackgroundJobRepository(handle.database.backgroundJobDao())
+        val now = System.currentTimeMillis()
+        val dayKey = now / 86_400_000L
+        return runCatching {
+            jobs.enqueue(
+                BackgroundJobInput(
+                    jobType = JobType.BACKUP,
+                    notBefore = now,
+                    priority = 11,
+                    dedupeKey = "backup-local:$dayKey",
+                ),
+            )
+        }.getOrNull()
+    }
+
     private const val PROACTIVE_SCAN_BUCKET_MILLIS: Long = 15 * 60_000L
 
     private object RetentionSweepHandler : JobHandler {

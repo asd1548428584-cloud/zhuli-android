@@ -36,6 +36,7 @@ import com.zhuli.assistant.learning.ExperienceCandidateService
 import com.zhuli.assistant.learning.ExperienceEvidenceCodec
 import com.zhuli.assistant.learning.ExperienceLifecycle
 import com.zhuli.assistant.learning.LearningInputValidator
+import com.zhuli.assistant.learning.SkillDryRun
 import com.zhuli.assistant.learning.SkillImportParser
 import com.zhuli.assistant.learning.SkillRollbackPolicy
 import com.zhuli.assistant.memory.MemoryApiAccessPolicy
@@ -572,6 +573,12 @@ class LearningViewModel(
                 return "ENABLE_FAILED:DRY_RUN_TOOL:$toolId"
             }
         }
+        // 2.5) P5-C1：Mock 工具结果干跑 + 失败路径验证（不调用任何真实工具/副作用）。
+        val dryRun = runCatching { SkillDryRun.run(skill, registry) }.getOrNull()
+            ?: return "ENABLE_FAILED:DRY_RUN_CRASH"
+        if (!dryRun.passed) {
+            return "ENABLE_FAILED:DRY_RUN_FAILED:" + (dryRun.failure ?: "UNKNOWN")
+        }
         // 3) 仅在静态校验与 dry-run 通过后，才推进生命周期到 ACTIVE。
         val from = runCatching { SkillState.valueOf(current.state) }.getOrDefault(SkillState.DRAFT)
         var state = from
@@ -583,7 +590,10 @@ class LearningViewModel(
         }
         val now = System.currentTimeMillis()
         val testReport =
-            "{\"staticValidated\":true,\"dryRun\":{\"toolSteps\":${toolSteps.size},\"toolsResolved\":true},\"at\":$now}"
+            "{\"staticValidated\":true,\"dryRun\":{\"toolSteps\":${dryRun.toolSteps},\"toolsResolved\":true," +
+                "\"branchSteps\":${dryRun.branchSteps},\"executedSteps\":${dryRun.executedStepCount}," +
+                "\"approvalStopped\":${dryRun.approvalStopped},\"failurePathVerified\":${dryRun.failurePathVerified}}," +
+                "\"at\":$now}"
         repo.saveSkill(current.copy(state = SkillStateValue.ACTIVE, enabled = true, updatedAt = now))
         repo.saveSkillRevision(
             SkillRevisionRecord(
@@ -597,10 +607,10 @@ class LearningViewModel(
                 createdAt = now,
                 approvedAt = now,
                 testReportJson = testReport,
-                changeReason = "用户启用（静态校验+dry-run 通过）",
+                changeReason = "用户启用（静态校验+Mock 干跑+失败路径验证通过）",
             ),
         )
-        return "已启用为 ACTIVE（静态校验+dry-run 通过）"
+        return "已启用为 ACTIVE（静态校验 + Mock 工具干跑 + 失败路径验证通过）"
     }
 
     /** 回滚到上一版本：无历史明确失败，不假装成功。 */

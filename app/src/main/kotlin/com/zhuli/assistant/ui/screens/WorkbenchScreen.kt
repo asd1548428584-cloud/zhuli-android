@@ -90,6 +90,7 @@ fun WorkbenchScreen(
     onInboxRestore: (List<String>) -> Unit = {},
     onInboxReprocess: (List<String>, Context) -> Unit = { _, _ -> },
     onInboxDelete: (String) -> Unit = {},
+    onInboxDeleteCanonical: (String) -> Unit = {},
     onInboxClearMessage: () -> Unit = {},
 ) {
     LazyColumn(
@@ -174,6 +175,7 @@ fun WorkbenchScreen(
                         onRestore = onInboxRestore,
                         onReprocess = onInboxReprocess,
                         onDelete = onInboxDelete,
+                        onDeleteCanonical = onInboxDeleteCanonical,
                         onClearMessage = onInboxClearMessage,
                     )
                 }
@@ -276,6 +278,7 @@ private fun InboxOverviewCard(
     onRestore: (List<String>) -> Unit,
     onReprocess: (List<String>, Context) -> Unit,
     onDelete: (String) -> Unit,
+    onDeleteCanonical: (String) -> Unit,
     onClearMessage: () -> Unit,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
@@ -286,6 +289,7 @@ private fun InboxOverviewCard(
     var selectedIds by remember { mutableStateOf(setOf<String>()) }
     var expandedId by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmDeleteId by rememberSaveable { mutableStateOf<String?>(null) }
+    var confirmDeleteCanonicalKey by rememberSaveable { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     val items = state.inboxItems
     val channelCounts = items.groupingBy { it.channel }.eachCount()
@@ -462,6 +466,7 @@ private fun InboxOverviewCard(
                         onToggle = {
                             expandedId = if (expandedId == item.id) null else item.id
                             confirmDeleteId = null
+                            confirmDeleteCanonicalKey = null
                         },
                         onIgnore = { onIgnore(item.evidenceSourceIds) },
                         onRestore = { onRestore(item.evidenceSourceIds) },
@@ -472,6 +477,13 @@ private fun InboxOverviewCard(
                             confirmDeleteId = null
                         },
                         onCancelDelete = { confirmDeleteId = null },
+                        confirmDeleteCanonical = confirmDeleteCanonicalKey == item.canonicalKey,
+                        onRequestDeleteCanonical = { confirmDeleteCanonicalKey = it },
+                        onConfirmDeleteCanonical = {
+                            onDeleteCanonical(it)
+                            confirmDeleteCanonicalKey = null
+                        },
+                        onCancelDeleteCanonical = { confirmDeleteCanonicalKey = null },
                     )
                 }
                 if (filtered.size > visibleLimit) {
@@ -503,6 +515,10 @@ private fun InboxItemRow(
     onRequestDelete: (String) -> Unit,
     onConfirmDelete: (String) -> Unit,
     onCancelDelete: () -> Unit,
+    confirmDeleteCanonical: Boolean = false,
+    onRequestDeleteCanonical: (String) -> Unit = {},
+    onConfirmDeleteCanonical: (String) -> Unit = {},
+    onCancelDeleteCanonical: () -> Unit = {},
 ) {
     val formatter = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
     Column(
@@ -592,6 +608,28 @@ private fun InboxItemRow(
                     onClick = onReprocess,
                     modifier = Modifier.testTag("inbox_reprocess_${item.id}"),
                 ) { Text("重新处理") }
+            }
+            if (confirmDeleteCanonical) {
+                Text(
+                    "将删除整条事件的全部 ${item.sourceCount} 个来源（清空正文并保留墓碑、记忆证据级联失效），不可恢复展示。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = { onConfirmDeleteCanonical(item.canonicalKey) },
+                        modifier = Modifier.testTag("inbox_delete_canonical_confirm_${item.id}"),
+                    ) { Text("确认删除整条") }
+                    TextButton(
+                        onClick = onCancelDeleteCanonical,
+                        modifier = Modifier.testTag("inbox_delete_canonical_cancel_${item.id}"),
+                    ) { Text("取消") }
+                }
+            } else {
+                TextButton(
+                    onClick = { onRequestDeleteCanonical(item.canonicalKey) },
+                    modifier = Modifier.testTag("inbox_delete_canonical_${item.id}"),
+                ) { Text("删除整条事件") }
             }
             if (item.userIgnored) {
                 Text(

@@ -96,8 +96,9 @@ class CreateCalendarEventTool(
             return AgentToolResult(ok = false, summary = timeRejection.summary, code = timeRejection.code)
         }
         return try {
-            val calendarId = pickCalendarId()
-                ?: return AgentToolResult(ok = false, summary = "没有可用的日历账户", code = "NO_CALENDAR_ACCOUNT")
+            // P2-C5：支持显式指定 calendarId（多日历）；未指定时沿用「第一个可用日历」。
+            val calendarId = resolveCalendarId(args["calendarId"])
+                ?: return AgentToolResult(ok = false, summary = "没有可用的日历账户或指定的日历不可写", code = "NO_CALENDAR_ACCOUNT")
             val conflictNote = if (hasReadCalendarPermission()) {
                 val conflicts = AgentTimeGuard.conflicts(
                     reader.readUpcoming(daysAhead = 30, limit = 200),
@@ -148,6 +149,25 @@ class CreateCalendarEventTool(
             )
         } catch (_: Exception) {
             AgentToolResult(ok = false, summary = "日历写入失败（可能需要 WRITE_CALENDAR 权限）", code = "CALENDAR_INSERT_FAILED")
+        }
+    }
+
+    /** 指定 calendarId 时校验该日历存在（可读）；返回 null 表示不存在，由调用方给出统一拒绝。 */
+    private fun resolveCalendarId(calendarIdArg: String?): Long? {
+        val raw = calendarIdArg?.trim().orEmpty()
+        if (raw.isEmpty()) return pickCalendarId()
+        val requested = raw.toLongOrNull()?.takeIf { it > 0L } ?: return null
+        return try {
+            val exists = context.contentResolver.query(
+                ContentUris.withAppendedId(CalendarContract.Calendars.CONTENT_URI, requested),
+                arrayOf(CalendarContract.Calendars._ID),
+                null,
+                null,
+                null,
+            )?.use { it.moveToFirst() } ?: false
+            if (exists) requested else null
+        } catch (_: Exception) {
+            null
         }
     }
 
@@ -380,6 +400,7 @@ class UpdateCalendarEventTool(
             CalendarContract.Events.DTSTART,
             CalendarContract.Events.DTEND,
             CalendarContract.Events.ALL_DAY,
+            CalendarContract.Events.RRULE,
         )
         return context.contentResolver.query(uri, projection, null, null, null)?.use { cursor ->
             if (!cursor.moveToFirst()) return@use null
@@ -393,6 +414,7 @@ class UpdateCalendarEventTool(
                 beginMillis = begin,
                 endMillis = end,
                 allDay = cursor.getInt(cursor.getColumnIndexOrThrow(CalendarContract.Events.ALL_DAY)) != 0,
+                rrule = cursor.getString(cursor.getColumnIndexOrThrow(CalendarContract.Events.RRULE)),
             )
         }
     }

@@ -5,6 +5,7 @@ import android.database.Cursor
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.zhuli.assistant.core.backup.BackupDecryptionException
 import com.zhuli.assistant.core.backup.EncryptedBackupCipher
+import com.zhuli.assistant.core.data.db.SettingValueEntity
 import com.zhuli.assistant.core.data.db.ZhuliDatabase
 import com.zhuli.assistant.core.data.repository.BackupKind
 import com.zhuli.assistant.core.data.repository.BackupManifestRepository
@@ -53,6 +54,46 @@ class BackupService(
         password: CharArray,
         targetFile: File,
         includeDiagnostics: Boolean = true,
+    ): BackupExportResult = exportInternal(
+        handle = handle,
+        password = password,
+        targetFile = targetFile,
+        includeDiagnostics = includeDiagnostics,
+        kind = BackupKind.USER_EXPORT,
+        notesPrefix = "user export",
+    )
+
+    /**
+     * P9：后台定时本地恢复点（[BackupKind.LOCAL_RECOVERY]）。
+     *
+     * 与用户导出共用同一套逻辑快照 + AES-GCM 加密 + 原子落盘 + 清单记录，只是：
+     * - 文件名固定为 `local_zhuli_<时间戳>.zlb`，由调用方传入设备口令（不落库明文）；
+     * - 清单 kind 记为 LOCAL_RECOVERY，便于「只保留最近 N 份」清理时识别；
+     * - 失败一律返回固定错误码，不抛异常、不假成功。
+     */
+    suspend fun exportLocalRecovery(
+        handle: AppContainer.Bootstrapped,
+        password: CharArray,
+        includeDiagnostics: Boolean = false,
+    ): BackupExportResult {
+        val targetFile = File(backupsDir(), "local_zhuli_${BackupFormat.formatStamp(clock())}.zlb")
+        return exportInternal(
+            handle = handle,
+            password = password,
+            targetFile = targetFile,
+            includeDiagnostics = includeDiagnostics,
+            kind = BackupKind.LOCAL_RECOVERY,
+            notesPrefix = "scheduled local recovery point",
+        )
+    }
+
+    private suspend fun exportInternal(
+        handle: AppContainer.Bootstrapped,
+        password: CharArray,
+        targetFile: File,
+        includeDiagnostics: Boolean,
+        kind: String,
+        notesPrefix: String,
     ): BackupExportResult = withContext(Dispatchers.IO) {
         val weak = validatePassword(password)
         if (weak != null) return@withContext BackupExportResult.Failed(weak)
@@ -83,12 +124,12 @@ class BackupService(
         recordManifest(
             handle = handle,
             fileName = written.name,
-            kind = BackupKind.USER_EXPORT,
+            kind = kind,
             createdAt = written.lastModified(),
             sizeBytes = written.length(),
             sha256 = sha,
             status = BackupStatus.VERIFIED,
-            notes = "user export; schema=${snapshot.schemaVersion}",
+            notes = "$notesPrefix; schema=${snapshot.schemaVersion}",
         )
         BackupExportResult.Success(written, written.length(), sha)
     }
@@ -185,6 +226,18 @@ class BackupService(
             status = BackupStatus.RESTORED,
             notes = "user restore; schema=${snapshot.schemaVersion}",
         )
+        // P9-C2：数据库已被替换成备份里的内容，但 AlarmManager 闹钟 / WorkManager 仍指向旧状态。
+        // 写一个内部标记，应用下次启动（bootstrap 完成后）强制重排未来提醒与后台队列，然后清除标记。
+        runCatching {
+            handle.database.settingsDao().upsert(
+                SettingValueEntity(
+                    settingId = RESTORE_PENDING_REARM_SETTING,
+                    value = "1",
+                    updatedAt = clock(),
+                    updatedBy = "SYSTEM",
+                ),
+            )
+        }
         BackupRestoreResult.RequiresRestart
     }
 
@@ -355,5 +408,8 @@ class BackupService(
 
     companion object {
         private const val BACKUP_DIR = "backups"
+
+        /** P9-C2：恢复成功后写入的内部标记（settings 表内部键，不是用户可配置项）。 */
+        const val RESTORE_PENDING_REARM_SETTING: String = "internal.backup.restore_pending_rearm"
     }
 }

@@ -34,6 +34,8 @@ class ZhuliBackgroundWorker(context: Context, params: WorkerParameters) : Corout
                 BackgroundRuntime.ensureProactiveScanScheduled(outcome.handle)
                 // P4：每天幂等入队记忆维护（清理非 ACTIVE/孤儿向量与当前空间之外的旧空间向量）。
                 BackgroundRuntime.ensureMemoryMaintenanceScheduled(outcome.handle)
+                // P9：每天幂等入队本地自动恢复点（设备密钥加密，仅保留最近 3 份）。
+                BackgroundRuntime.ensureBackupScheduled(outcome.handle)
                 BackgroundRuntime.processDueJobs(
                     handle = outcome.handle,
                     workerId = "wm-${runAttemptCount}",

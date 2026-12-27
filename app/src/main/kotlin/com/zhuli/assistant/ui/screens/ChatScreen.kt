@@ -71,10 +71,9 @@ fun ChatScreen(
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             when {
                 chatState.loading -> {
-                    Text(
-                        "正在载入会话与预算…",
-                        modifier = Modifier.padding(16.dp),
-                        style = MaterialTheme.typography.bodyMedium,
+                    com.zhuli.assistant.ui.components.ScreenLoading(
+                        message = "正在载入会话与预算…",
+                        modifier = Modifier.align(androidx.compose.ui.Alignment.TopCenter),
                     )
                 }
 

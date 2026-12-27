@@ -118,7 +118,17 @@ abstract class ZhuliDatabase : RoomDatabase() {
 
     companion object {
         const val NAME: String = "zhuli.db"
-        const val VERSION: Int = 8
+        const val VERSION: Int = 9
+
+        /** v8 → v9（P4-C2）：记忆事实增加规则版本与可信理由（可空，旧数据保持 NULL 不猜值）。 */
+        val MIGRATION_8_9: Migration = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `memory_fact` ADD COLUMN `ruleVersion` TEXT")
+                db.execSQL("ALTER TABLE `memory_fact` ADD COLUMN `ruleReason` TEXT")
+                // P4-1：历史事实无法追溯当时规则，统一回填为“迁移前遗留”标记，避免与 mem-rule-v1 混淆。
+                db.execSQL("UPDATE `memory_fact` SET `ruleVersion` = 'pre-v1' WHERE `ruleVersion` IS NULL")
+            }
+        }
 
         /** v7 → v8（P3）：来源增加信息箱用户状态（忽略只影响展示，不删正文/证据）。 */
         val MIGRATION_7_8: Migration = object : Migration(7, 8) {

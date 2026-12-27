@@ -101,6 +101,7 @@ class AgentRuntime(
         context = context,
         memoryRepository = memoryRepository(),
         reminderRepository = reminderRepository(),
+        sourceRepository = handle.sources,
     )
     private val planner: AgentPlanner = AgentPlanner(
         chatClient = container.chatClient,

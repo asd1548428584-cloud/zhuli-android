@@ -69,6 +69,9 @@ data class MemoryFactEntity(
     val sourceId: String?,
     val tombstoneAt: Long?,
     val tombstoneReason: String?,
+    /** P4-C2：规则版本与可信理由（均不含正文；旧数据迁移后为 NULL）。 */
+    val ruleVersion: String? = null,
+    val ruleReason: String? = null,
 )
 
 /** 证据（§7.2 MemoryEvidence）。memoryId 为逻辑引用，不设物理外键以简化迁移。 */

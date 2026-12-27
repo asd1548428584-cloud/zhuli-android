@@ -99,6 +99,7 @@ class MainActivity : ComponentActivity() {
                     onInboxRestore = viewModel::restoreInboxSources,
                     onInboxReprocess = viewModel::reprocessInboxSources,
                     onInboxDelete = viewModel::deleteSourceRecord,
+                    onInboxDeleteCanonical = viewModel::deleteInboxCanonical,
                     onInboxClearMessage = viewModel::clearInboxMessage,
                     agentState = agentState,
                     onAgentGoalChange = agentViewModel::updateGoal,

@@ -23,6 +23,7 @@ import com.zhuli.assistant.ui.AppViewModel
 import com.zhuli.assistant.ui.ParcelUi
 import com.zhuli.assistant.ui.components.EmptyState
 import com.zhuli.assistant.ui.components.InfoCard
+import com.zhuli.assistant.ui.components.ScreenLoading
 import com.zhuli.assistant.ui.components.SectionHeader
 import com.zhuli.assistant.ui.components.StatTile
 import java.text.SimpleDateFormat
@@ -46,14 +47,7 @@ fun TodayScreen(state: AppUiState, modifier: Modifier = Modifier) {
                 }
             }
         } else if (state.booting) {
-            item {
-                Text(
-                    text = "加载中…",
-                    modifier = Modifier.fillMaxWidth(),
-                    textAlign = TextAlign.Center,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            item { ScreenLoading(message = "加载中…") }
         } else {
             item { SectionHeader(title = "今日概览") }
             item { TodayUsageCard(state) }
@@ -165,6 +159,12 @@ private fun TodayParcelsCard(state: AppUiState) {
             "仅识别运单号并按本地来源归并，未接入官方物流轨迹。",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            com.zhuli.assistant.parcel.ParcelTrackingRouter.boundaryText(),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag("today_parcels_boundary"),
         )
         Spacer(Modifier.height(4.dp))
         if (parcels.isEmpty()) {

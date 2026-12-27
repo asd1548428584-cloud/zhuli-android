@@ -20,8 +20,19 @@ object ProactiveScanPolicy {
     const val DELIVERED_CODE: String = "PROACTIVE_DELIVERED"
     const val SNOOZED_CODE: String = "PROACTIVE_SNOOZED"
     const val DISMISSED_CODE: String = "PROACTIVE_DISMISSED"
+    const val COMPLETED_CODE: String = "PROACTIVE_COMPLETED"
+    /** 展示被系统拒绝/失败（POST_NOTIFICATIONS 未授权等）：不记为已送达。 */
+    const val REJECTED_CODE: String = "PROACTIVE_SHOW_REJECTED"
     const val SCAN_SUMMARY_CODE: String = "PROACTIVE_SCAN_COMPLETED"
     const val SHOW_FAILED_CODE: String = "PROACTIVE_SHOW_FAILED"
+
+    /** P6-C1：非提醒类主动建议（待确认候选/即将到期审批）的送达与失败诊断码。 */
+    const val SUGGESTION_DELIVERED_CODE: String = "PROACTIVE_SUGGESTION_DELIVERED"
+    const val SUGGESTION_SHOW_FAILED_CODE: String = "PROACTIVE_SUGGESTION_SHOW_FAILED"
+
+    /** 建议诊断属性：去重键与类型（均为固定/A–Z0–9 安全字符）。 */
+    const val SIGNAL_KEY_ATTR: String = "signalKey"
+    const val SIGNAL_KIND_ATTR: String = "kind"
 
     fun decide(
         reminderId: String,
@@ -52,6 +63,39 @@ object ProactiveScanPolicy {
             input = ProactiveGateInput(
                 reminderId = reminderId,
                 triggerAtMillis = triggerAtMillis,
+                nowMillis = nowMillis,
+                minuteOfDay = zonedNow.hour * 60 + zonedNow.minute,
+                lastSentAtMillis = lastSentAt,
+                sentToday = sentToday,
+                alreadyDeliveredForTrigger = alreadyDelivered,
+            ),
+        )
+    }
+
+    /**
+     * P6-C1：非提醒类主动建议的门控判定（纯函数）。
+     * 去重看「同一 signalKey 是否已送达」；每日上限/最小间隔/免打扰复用同一套门控；
+     * 非提醒建议不在用户的紧急提醒白名单里，因此不会绕过免打扰。
+     */
+    fun decideForSignal(
+        dedupeKey: String,
+        config: ProactiveGateConfig,
+        deliveredEvents: List<DiagnosticEvent>,
+        nowMillis: Long,
+        zone: ZoneId = ZoneId.systemDefault(),
+    ): ProactiveGateDecision {
+        val alreadyDelivered = deliveredEvents.any { event ->
+            event.attributes[SIGNAL_KEY_ATTR] == dedupeKey
+        }
+        val zonedNow = Instant.ofEpochMilli(nowMillis).atZone(zone)
+        val startOfDayMillis = zonedNow.toLocalDate().atStartOfDay(zone).toInstant().toEpochMilli()
+        val sentToday = deliveredEvents.count { it.occurredAt >= startOfDayMillis }
+        val lastSentAt = deliveredEvents.maxOfOrNull { it.occurredAt }
+        return ProactiveNotificationGate.decide(
+            config = config,
+            input = ProactiveGateInput(
+                reminderId = dedupeKey,
+                triggerAtMillis = 0L,
                 nowMillis = nowMillis,
                 minuteOfDay = zonedNow.hour * 60 + zonedNow.minute,
                 lastSentAtMillis = lastSentAt,

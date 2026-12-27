@@ -94,6 +94,7 @@ object InboxProjection {
                 contentText = source.contentText,
                 originPackage = source.originPackage,
                 metadataJson = source.metadataJson,
+                capturedAtMillis = source.capturedAt,
             )
             val status = InboxStatusPolicy.of(source.inboxState, source.latestExtractionJobStatus)
             val channel = InboxAssembler.channelOf(source.sourceType)

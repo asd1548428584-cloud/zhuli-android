@@ -12,6 +12,7 @@ import com.zhuli.assistant.core.data.repository.SettingsRepository
 import com.zhuli.assistant.core.memory.MemoryDeduplicator
 import com.zhuli.assistant.core.memory.MemoryFact
 import com.zhuli.assistant.core.memory.MemoryRanker
+import com.zhuli.assistant.core.memory.MemoryGovernancePolicy
 import com.zhuli.assistant.core.memory.MemoryStatus
 import com.zhuli.assistant.core.model.diagnostics.DiagnosticSeverity
 import com.zhuli.assistant.core.model.diagnostics.DiagnosticTokens
@@ -58,7 +59,10 @@ class MemoryRetrievalService(
         val now = clock()
         val factsAll = memoryRepository.getFacts(includeInactive = true, limit = 500)
         val tombstonedKeys = MemoryTombstoneRule.tombstonedSlotKeys(factsAll)
-        val active = factsAll.filter { it.status == MemoryStatus.ACTIVE }
+        // P4-C4：ACTIVE 且已过期（validUntil <= now）的事实不参与检索/注入，但不改写其状态。
+        val active = factsAll.filter {
+            it.status == MemoryStatus.ACTIVE && !MemoryGovernancePolicy.isExpired(it, now)
+        }
 
         val similarity: ((MemoryFact) -> Double?)? = semanticSimilarity(text, active)
         val ranked = MemoryRanker.rank(

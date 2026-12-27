@@ -16,6 +16,9 @@ import java.util.Locale
 /** 可替换的通知出口：生产实现走 Android 通知，测试可注入假实现验证扫描逻辑。 */
 interface ProactiveNotificationSink {
     suspend fun show(reminder: ReminderRecord): Boolean
+
+    /** P6-C1：非提醒类主动建议（待确认候选、即将到期审批）。默认不展示，由生产实现覆盖。 */
+    suspend fun showSuggestion(signal: ProactiveSuggestionSignal): Boolean = false
 }
 
 /**
@@ -45,6 +48,8 @@ class AndroidProactiveNotifier(
         val bodyText = buildString {
             append("原定 $triggerText 触发")
             reminder.body?.trim()?.takeIf { it.isNotEmpty() }?.let { append(" · ").append(it.take(MAX_BODY_LEN)) }
+            // P6-C2：固定文案说明触发依据，让用户知道为什么收到这条通知；不拼接任何模型/外部文本。
+            append("\n依据：该提醒已到时间，但系统闹钟未送达，已自动补发。可在“设置‑主动服务”调整频率或关闭。")
         }
 
         val contentIntent = PendingIntent.getActivity(
@@ -110,11 +115,54 @@ class AndroidProactiveNotifier(
                     actionIntent(ProactiveActionReceiver.ACTION_DISMISS, "dismiss"),
                 ).build(),
             )
+            // P6-2：用户主动确认已处理完 → 记 FIRED（完成），不再补发。
+            .addAction(
+                NotificationCompat.Action.Builder(
+                    0,
+                    "已完成",
+                    actionIntent(ProactiveActionReceiver.ACTION_COMPLETE, "complete"),
+                ).build(),
+            )
 
         return try {
             manager.notify(notificationId, builder.build())
             // 已用主动通知接管该提醒；取消旧闹钟，防止同一提醒随后再弹一次。
             runCatching { ReminderScheduler(context).cancel(reminder.id) }
+            true
+        } catch (_: SecurityException) {
+            // Android 13+ POST_NOTIFICATIONS 未授权：不崩溃，也不记为已送达。
+            false
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /** P6-C1：展示非提醒类主动建议（同渠道，只含固定文案；无审批/执行动作，仅可点开应用查看）。 */
+    override suspend fun showSuggestion(signal: ProactiveSuggestionSignal): Boolean {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return false
+        ensureChannel(manager)
+        val notificationId = suggestionNotificationIdFor(signal.dedupeKey)
+        val launchIntent = (context.packageManager.getLaunchIntentForPackage(context.packageName)
+            ?: Intent().setClassName(context.packageName, "com.zhuli.assistant.MainActivity"))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val contentIntent = PendingIntent.getActivity(
+            context,
+            notificationId,
+            launchIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val body = signal.body.take(MAX_SUGGESTION_BODY_LEN)
+        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle(signal.title.take(MAX_TITLE_LEN))
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setContentIntent(contentIntent)
+            .setAutoCancel(true)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+        return try {
+            manager.notify(notificationId, builder.build())
             true
         } catch (_: SecurityException) {
             // Android 13+ POST_NOTIFICATIONS 未授权：不崩溃，也不记为已送达。
@@ -146,5 +194,12 @@ class AndroidProactiveNotifier(
 
         fun notificationIdFor(reminderId: String): Int =
             ReminderScheduler.requestCodeFor("proactive-$reminderId")
+
+        /** 建议通知正文最大字符数（比提醒正文略长，仍为固定模板文案）。 */
+        const val MAX_SUGGESTION_BODY_LEN: Int = 140
+
+        /** P6-C1：建议通知 id 由去重键稳定派生（同一信号重复展示只更新同一条通知）。 */
+        fun suggestionNotificationIdFor(dedupeKey: String): Int =
+            ReminderScheduler.requestCodeFor("proactive-signal-$dedupeKey")
     }
 }

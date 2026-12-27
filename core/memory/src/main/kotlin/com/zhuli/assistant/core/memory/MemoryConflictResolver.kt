@@ -112,9 +112,25 @@ object MemoryConflictResolver {
             return buildUpdate(candidate, existingActive, candidate.value, input, isUser = isUserCorrection)
         }
 
-        // 模型推断/外部来源与旧 ACTIVE 冲突 → 待定，绝不自动覆盖
+        // P4-4：规则可自动判定的情形不打扰用户，也不覆盖用户确认过的事实：
+        // 1) 模型推断 vs 用户明确/确认/纠正过的事实 → 自动保留用户事实；
+        // 2) 新候选置信度明显低于旧值（差 ≥ 0.2）→ 自动保留旧值。
+        val userBasis = existingActive.basis == MemoryBasis.USER_EXPLICIT ||
+            existingActive.basis == MemoryBasis.USER_CONFIRMED ||
+            existingActive.basis == MemoryBasis.USER_CORRECTION
+        if (candidate.proposedBy == SourceTrust.MODEL_INFERENCE && userBasis) {
+            return Resolution.Noop("AUTO_KEEP_USER_FACT: 模型推断不覆盖用户明确/确认过的事实")
+        }
+        if (candidate.confidence + AUTO_KEEP_CONFIDENCE_GAP <= existingActive.confidence) {
+            return Resolution.Noop("AUTO_LOW_CONFIDENCE_KEEP_OLD: 新候选置信度明显低于既有事实，自动保留旧值")
+        }
+
+        // 其余模型推断/外部来源与旧 ACTIVE 冲突 → 待定，绝不自动覆盖
         return Resolution.ConflictPending(candidate, existingActive)
     }
+
+    /** 新候选置信度比旧值低这么多（含）时自动保留旧值（规则可判定，不进入待确认）。 */
+    const val AUTO_KEEP_CONFIDENCE_GAP: Double = 0.2
 
     private fun buildUpdate(
         candidate: MemoryCandidate,
@@ -143,10 +159,13 @@ object MemoryConflictResolver {
             confidence = candidate.confidence,
             basis = basis,
             validFrom = input.now,
-            validUntil = if (candidate.action == MemoryAction.UPDATE) oldFact.validUntil else null,
+            validUntil = if (candidate.action == MemoryAction.UPDATE) oldFact.validUntil else
+                MemoryGovernancePolicy.defaultValidUntil(candidate.memoryType, input.now),
             observedAt = input.now,
             updatedAt = input.now,
             revision = newRevisionNo,
+            ruleVersion = MemoryGovernancePolicy.RULE_VERSION,
+            ruleReason = if (isUser) "用户纠正/确认" else "新证据更新",
         )
         val revision = MemoryRevisionPlanner.planRevision(
             memoryId = oldFact.id,
@@ -177,9 +196,12 @@ object MemoryConflictResolver {
         confidence = candidate.confidence,
         basis = basisFor(candidate),
         validFrom = now,
+        validUntil = MemoryGovernancePolicy.defaultValidUntil(candidate.memoryType, now),
         observedAt = now,
         updatedAt = now,
         revision = 1,
+        ruleVersion = MemoryGovernancePolicy.RULE_VERSION,
+        ruleReason = MemoryGovernancePolicy.reasonFor(basisFor(candidate), null),
     )
 
     private fun basisFor(candidate: MemoryCandidate): MemoryBasis = when (candidate.proposedBy) {

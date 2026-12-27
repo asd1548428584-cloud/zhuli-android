@@ -175,6 +175,36 @@ class AppContainer(context: Context) {
                 }
             },
         )
+        // P9-C2：启动后在 IO 线程 bootstrap；就绪后若上次是备份恢复后的首次启动，强制重排提醒与后台队列。
+        appScope.launch {
+            val ready = (bootstrap() as? BootOutcome.Ready)?.handle ?: return@launch
+            rearmAfterRestoreIfNeeded(ready)
+        }
+    }
+
+    /**
+     * P9-C2：进程启动（bootstrap 就绪）后检查「备份恢复待重排」标记；有标记时重排未来 PENDING 提醒、
+     * 清标记并触发一次后台队列，避免恢复后的提醒/任务在重启后丢失闹钟或调度。
+     * 只在标记存在时动作，正常启动零开销。
+     */
+    private suspend fun rearmAfterRestoreIfNeeded(handle: Bootstrapped) {
+        try {
+            val dao = handle.database.settingsDao()
+            val pending = runCatching {
+                dao.get(com.zhuli.assistant.backup.BackupService.RESTORE_PENDING_REARM_SETTING)?.value
+            }.getOrNull() == "1"
+            if (!pending) return
+            val now = System.currentTimeMillis()
+            val scheduler = ReminderScheduler(appContext)
+            ReminderRepository(handle.database.reminderDao())
+                .list(ReminderStatus.PENDING)
+                .filter { it.triggerAt > now }
+                .forEach { reminder -> scheduler.schedule(reminder.id, reminder.triggerAt, reminder.title) }
+            runCatching { dao.delete(com.zhuli.assistant.backup.BackupService.RESTORE_PENDING_REARM_SETTING) }
+            BackgroundScheduler.scheduleImmediate(appContext)
+        } catch (_: Exception) {
+            // 重排失败不影响启动；保留标记，下次启动再试。
+        }
     }
 
     /**

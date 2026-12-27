@@ -62,6 +62,10 @@ data class MemoryFact(
     val observedAt: Long,
     val updatedAt: Long,
     val revision: Int = 1,
+    /** P4-C2：写入该事实时生效的抽取/治理规则版本（固定串，用于追溯与后续迁移）。 */
+    val ruleVersion: String? = null,
+    /** P4-C2：可信理由（固定中文短句，说明为何保存/为何更新，不含正文）。 */
+    val ruleReason: String? = null,
 )
 
 /** 修订记录（§7.2 MemoryRevision）。只保存摘要，不保存整行原文。 */

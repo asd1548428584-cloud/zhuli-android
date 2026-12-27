@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zhuli.assistant.BuildConfig
+import com.zhuli.assistant.background.AppJobHandlers
 import com.zhuli.assistant.background.BackgroundScheduler
 import com.zhuli.assistant.capability.AiCapabilityProvider
 import com.zhuli.assistant.capability.AppearanceCapabilityProvider
@@ -16,6 +17,7 @@ import com.zhuli.assistant.core.data.repository.JobType
 import com.zhuli.assistant.core.data.repository.JobStatus
 import com.zhuli.assistant.core.data.repository.MemoryRepository
 import com.zhuli.assistant.core.data.repository.ParcelRepository
+import com.zhuli.assistant.core.data.repository.SourceSyncStatusRepository
 import com.zhuli.assistant.core.data.repository.ProviderSaveResult
 import com.zhuli.assistant.core.data.repository.ReminderRepository
 import com.zhuli.assistant.core.data.repository.ReminderStatus
@@ -154,6 +156,8 @@ data class AppUiState(
     val sourceSyncBusy: Boolean = false,
     /** 最近一次同步/授权操作的中文提示（固定文案，无正文）。 */
     val sourceSyncMessage: String? = null,
+    /** P3：每个来源最近一次同步尝试/最近成功同步（持久化，重启后可恢复；只含码/计数/时间）。 */
+    val sourceSyncStatuses: Map<String, com.zhuli.assistant.core.model.source.SourceSyncStatus> = emptyMap(),
     /** P3：基于真实采集来源、业务域 canonicalKey 与真实抽取任务状态组装的信息箱条目。 */
     val inboxItems: List<InboxItemView> = emptyList(),
     /** P3：最近一次信息箱操作的用户提示（固定中文短句，无正文）。 */
@@ -279,7 +283,13 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
             }
             _uiState.update { it.copy(actionMessage = message) }
             refreshSnapshot(handle)
-            if (result is SettingWriteResult.Accepted) container.notifyDataChanged()
+            if (result is SettingWriteResult.Accepted) {
+                // P4：Embedding 模型变化后，旧空间向量不会再被当前检索使用；幂等入队重建。
+                if (id == AppJobHandlers.EMBEDDING_MODEL_ID) {
+                    withContext(Dispatchers.IO) { enqueueEmbeddingRebuild(handle, reason = "model-change") }
+                }
+                container.notifyDataChanged()
+            }
         }
     }
 
@@ -373,6 +383,67 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
             container.notifyDataChanged()
             _uiState.update {
                 it.copy(inboxMessage = "已删除来源：正文已清空并保留墓碑，相关记忆证据已级联失效。")
+            }
+        }
+    }
+
+    /**
+     * P3-C3：删除整条信息箱事件（该 canonicalKey 下的全部证据来源）。
+     *
+     * 每个来源走与 [deleteSourceRecord] 相同的路径：软删除（清正文、留墓碑）+ 记忆证据级联失效
+     * + 来源派生的待审候选标 REJECTED。逐条独立，某条失败不误报整体成功；不做物理删除。
+     */
+    fun deleteInboxCanonical(canonicalKey: String) {
+        val handle = readyHandle() ?: return
+        val key = canonicalKey.trim()
+        if (key.isEmpty()) return
+        val ids = _uiState.value.inboxItems
+            .firstOrNull { it.canonicalKey == key }
+            ?.evidenceSourceIds
+            .orEmpty()
+            .filter { it.isNotBlank() }
+            .distinct()
+        if (ids.isEmpty()) {
+            _uiState.update { it.copy(inboxMessage = "删除失败：未找到该信息箱条目的来源记录。") }
+            return
+        }
+        viewModelScope.launch {
+            val (deletedCount, failedCount) = withContext(Dispatchers.IO) {
+                val memoryRepo = MemoryRepository(
+                    candidateDao = handle.database.memoryCandidateDao(),
+                    factDao = handle.database.memoryFactDao(),
+                    evidenceDao = handle.database.memoryEvidenceDao(),
+                    relationDao = handle.database.memoryRelationDao(),
+                    entityDao = handle.database.memoryEntityDao(),
+                    revisionDao = handle.database.memoryRevisionDao(),
+                    embeddingDao = handle.database.memoryEmbeddingDao(),
+                )
+                var deleted = 0
+                var failed = 0
+                for (sourceId in ids) {
+                    val ok = handle.sources.softDelete(sourceId)
+                    if (!ok) {
+                        failed++
+                        continue
+                    }
+                    memoryRepo.tombstoneFactsWithGoneEvidence(setOf(sourceId))
+                    memoryRepo.rejectCandidatesFromSource(sourceId)
+                    deleted++
+                }
+                deleted to failed
+            }
+            refreshSnapshot(handle)
+            container.notifyDataChanged()
+            _uiState.update {
+                it.copy(
+                    inboxMessage = when {
+                        deletedCount > 0 && failedCount == 0 ->
+                            "已删除整条事件（$deletedCount 个来源）：正文已清空并保留墓碑，相关记忆证据已级联失效。"
+                        deletedCount > 0 ->
+                            "已删除整条事件中的 $deletedCount 个来源，另有 $failedCount 个来源删除失败。"
+                        else -> "删除失败：来源不存在或已删除。"
+                    },
+                )
             }
         }
     }
@@ -512,7 +583,14 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch {
             _uiState.update { it.copy(sourceSyncBusy = true, sourceSyncMessage = null) }
             val outcome = withContext(Dispatchers.IO) {
-                SourceSyncService(context, handle).sync(sourceType)
+                val result = SourceSyncService(context, handle).sync(sourceType)
+                SourceSyncStatusRepository(handle.database.settingsDao()).record(
+                    sourceType = sourceType,
+                    code = result.code,
+                    created = result.created,
+                    success = com.zhuli.assistant.core.model.source.SourceSyncStatusCodec.isSuccessCode(result.code),
+                )
+                result
             }
             _uiState.update {
                 it.copy(
@@ -541,10 +619,17 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
                 .filter { SourceAccessPolicy.isBatchSyncable(it) }
                 .filter { (_uiState.value.sourceAccess[it]?.state == SourceAccessPolicy.SourceAccessState.READY) }
             val service = SourceSyncService(context, handle)
+            val statusRepository = SourceSyncStatusRepository(handle.database.settingsDao())
             var created = 0
             val skippedTypes = mutableListOf<String>()
             for (type in targets) {
                 val outcome = service.sync(type)
+                statusRepository.record(
+                    sourceType = type,
+                    code = outcome.code,
+                    created = outcome.created,
+                    success = com.zhuli.assistant.core.model.source.SourceSyncStatusCodec.isSuccessCode(outcome.code),
+                )
                 created += outcome.created
                 if (outcome.code != SourceAccessPolicy.SyncCodes.SYNC_OK && outcome.code != SourceAccessPolicy.SyncCodes.SYNC_EMPTY) {
                     skippedTypes += sourceLabel(type)
@@ -614,6 +699,8 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
                         code = DiagnosticTokens.Code.PROVIDER_SAVED,
                         attributes = mapOf("provider" to saved.config.id),
                     )
+                    // P4：Provider/模型变化可能改变 Embedding 空间；入队重建，已有当前空间向量时由维护任务去重。
+                    enqueueEmbeddingRebuild(handle, reason = "provider-saved")
                 }
                 saved
             }
@@ -630,6 +717,29 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
             }
             refreshSnapshot(handle)
             if (result is ProviderSaveResult.Accepted) container.notifyDataChanged()
+        }
+    }
+
+    /**
+     * P4：Embedding 空间可能变化时（Provider 保存 / embedding.model_id 设置变化），
+     * 幂等入队一次重建任务并立即触发后台处理。10 分钟时间桶内重复触发只保留一条；
+     * 不传密钥/正文，handler 自己按当前设置与 Provider 重建当前空间向量。
+     */
+    private suspend fun enqueueEmbeddingRebuild(handle: AppContainer.Bootstrapped, reason: String) {
+        runCatching {
+            val embeddingModel = handle.settings.read(AppJobHandlers.EMBEDDING_MODEL_ID)?.trim().orEmpty()
+            val activeModel = runCatching { handle.providers.active()?.modelId }.getOrNull().orEmpty()
+            val space = embeddingModel.ifEmpty { activeModel }.ifEmpty { "default" }
+            val bucket = System.currentTimeMillis() / EMBEDDING_REBUILD_BUCKET_MILLIS
+            BackgroundJobRepository(handle.database.backgroundJobDao()).enqueue(
+                BackgroundJobInput(
+                    jobType = JobType.EMBEDDING_REBUILD,
+                    notBefore = System.currentTimeMillis(),
+                    priority = 8,
+                    dedupeKey = "embedding-rebuild:$reason:$space:$bucket",
+                ),
+            )
+            runCatching { BackgroundScheduler.scheduleImmediate(container.appContext()) }
         }
     }
 
@@ -764,6 +874,8 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
                 emptyList()
             }
             val sourceConfigs = handle.dataSourceConfig.all()
+            val sourceSyncStatuses = SourceSyncStatusRepository(handle.database.settingsDao())
+                .all(sourceConfigs.map { it.sourceType })
             val notificationRules = handle.notificationSources.all()
             val recentAudits = handle.outboundAudit.recent(8)
             val blockedAudits = handle.outboundAudit.blockedCount()
@@ -834,6 +946,7 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
                 todayReminders = todayReminders,
                 parcels = parcels,
                 sourceConfigs = sourceConfigs,
+                sourceSyncStatuses = sourceSyncStatuses,
                 notificationRules = notificationRules,
                 recentAudits = recentAudits,
                 blockedAuditCount = blockedAudits,
@@ -855,6 +968,7 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
                 todayReminders = snapshot.todayReminders,
                 parcels = snapshot.parcels,
                 sourceConfigs = snapshot.sourceConfigs,
+                sourceSyncStatuses = snapshot.sourceSyncStatuses,
                 notificationRules = snapshot.notificationRules,
                 recentAudits = snapshot.recentAudits,
                 blockedAuditCount = snapshot.blockedAuditCount,
@@ -876,6 +990,7 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
         val todayReminders: List<TodayReminderUi>,
         val parcels: List<ParcelUi>,
         val sourceConfigs: List<DataSourceConfigEntity>,
+        val sourceSyncStatuses: Map<String, com.zhuli.assistant.core.model.source.SourceSyncStatus>,
         val notificationRules: List<NotificationSourceRuleEntity>,
         val recentAudits: List<OutboundAuditEntity>,
         val blockedAuditCount: Int,
@@ -887,6 +1002,8 @@ class AppViewModel(private val container: AppContainer) : ViewModel() {
         private const val INBOX_LOAD_LIMIT: Int = 200
         private const val INBOX_JOB_LOOKBACK: Int = 500
         private const val MICROS_PER_YUAN: Long = 1_000_000L
+        /** P4：Embedding 重建入队的幂等时间桶（同一空间 10 分钟内只入队一次）。 */
+        private const val EMBEDDING_REBUILD_BUCKET_MILLIS: Long = 10 * 60_000L
         private val PACKAGE_NAME = Regex("^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+$")
 
         /** "元 / 百万 token" → "微元 / 百万 token"。null 表示格式非法。 */

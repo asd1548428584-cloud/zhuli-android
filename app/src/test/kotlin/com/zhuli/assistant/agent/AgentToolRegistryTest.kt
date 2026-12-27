@@ -22,10 +22,11 @@ class AgentToolRegistryTest {
             AgentToolIds.CREATE_CALENDAR_EVENT,
             AgentToolIds.DELETE_CALENDAR_EVENT,
             AgentToolIds.UPDATE_CALENDAR_EVENT,
+            AgentToolIds.SEARCH_SOURCES,
         ).forEach { toolId ->
             assertThat(registry.isRegistered(toolId)).isTrue()
         }
-        assertThat(registry.all()).hasSize(7)
+        assertThat(registry.all()).hasSize(8)
     }
 
     @Test

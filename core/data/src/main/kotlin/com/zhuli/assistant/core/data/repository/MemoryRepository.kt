@@ -394,6 +394,8 @@ private fun MemoryFact.toEntity(sourceId: String?) = MemoryFactEntity(
     sourceId = sourceId,
     tombstoneAt = null,
     tombstoneReason = null,
+    ruleVersion = ruleVersion,
+    ruleReason = ruleReason,
 )
 
 private fun MemoryFactEntity.toDomain() = MemoryFact(
@@ -418,6 +420,8 @@ private fun MemoryFactEntity.toDomain() = MemoryFact(
     observedAt = observedAt,
     updatedAt = updatedAt,
     revision = revision,
+    ruleVersion = ruleVersion,
+    ruleReason = ruleReason,
 )
 
 private fun MemoryEvidenceEntity.toDomain() = MemoryEvidenceRef(

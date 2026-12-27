@@ -288,6 +288,10 @@ private fun SourcePermissionHubCard(
     }
 }
 
+/** 最近同步状态展示用的本地短时间格式；只用于 UI，不落库。 */
+private fun formatSourceSyncTime(millis: Long): String =
+    java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault()).format(java.util.Date(millis))
+
 /** 「数据来源」区：开关（未授权先申请）+ API 授权 + 保留期 + 立即同步。 */
 @Composable
 private fun SourceRowsCard(
@@ -378,6 +382,35 @@ private fun SourceRowsCard(
                                 modifier = Modifier.testTag("source_sync_${config.sourceType}"),
                             ) {
                                 Text("立即同步", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                        val syncStatus = state.sourceSyncStatuses[config.sourceType]
+                        if (syncStatus == null) {
+                            Text(
+                                "尚未同步",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.testTag("source_last_success_${config.sourceType}"),
+                            )
+                        } else {
+                            Text(
+                                syncStatus.lastSuccessAt?.let {
+                                    "最近成功同步：${formatSourceSyncTime(it)}（入库 ${syncStatus.lastSuccessCreated} 条）"
+                                } ?: "尚无成功同步记录",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.testTag("source_last_success_${config.sourceType}"),
+                            )
+                            val attemptSucceeded = syncStatus.lastCode == SourceAccessPolicy.SyncCodes.SYNC_OK ||
+                                syncStatus.lastCode == SourceAccessPolicy.SyncCodes.SYNC_EMPTY
+                            if (!attemptSucceeded) {
+                                Text(
+                                    "最近同步失败：${formatSourceSyncTime(syncStatus.lastAttemptAt)} · " +
+                                        SourceAccessPolicy.outcomeMessage(syncStatus.lastCode, syncStatus.lastCreated),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.testTag("source_last_failure_${config.sourceType}"),
+                                )
                             }
                         }
                     }

@@ -95,6 +95,7 @@ fun ZhuliApp(
     onInboxRestore: (List<String>) -> Unit = {},
     onInboxReprocess: (List<String>, Context) -> Unit = { _, _ -> },
     onInboxDelete: (String) -> Unit = {},
+    onInboxDeleteCanonical: (String) -> Unit = {},
     onInboxClearMessage: () -> Unit = {},
 ) {
     var selectedTabName by rememberSaveable { mutableStateOf(MainTab.CHAT.name) }
@@ -174,6 +175,7 @@ fun ZhuliApp(
                     onInboxRestore = onInboxRestore,
                     onInboxReprocess = onInboxReprocess,
                     onInboxDelete = onInboxDelete,
+                    onInboxDeleteCanonical = onInboxDeleteCanonical,
                     onInboxClearMessage = onInboxClearMessage,
                 )
                 MainTab.MEMORY -> MemoryScreen(

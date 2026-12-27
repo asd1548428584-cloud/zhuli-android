@@ -16,7 +16,8 @@ object ExperiencePromptBuilder {
     } else {
         HEADER + "\n" + matches.joinToString("\n") { match ->
             val approval = if (match.requiresPerStepApproval) "（含写工具，逐次审批）" else ""
-            "- [${match.kind}] ${match.title}$approval：${match.content.take(ExperienceMatcher.MAX_CONTEXT_CHARS)}"
+            val pattern = match.pattern.takeIf { it.isNotBlank() }?.let { "（$it，具体参数需重新生成）" }.orEmpty()
+            "- [${match.kind}] ${match.title}$approval$pattern：${match.content.take(ExperienceMatcher.MAX_CONTEXT_CHARS)}"
         }
     }
 }
