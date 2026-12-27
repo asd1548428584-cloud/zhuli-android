@@ -17,7 +17,7 @@ import kotlinx.coroutines.launch
 /**
  * P6：主动提醒通知上的反馈动作（仅应用内显式 PendingIntent 触发，exported=false）。
  *
- * - 稍后 15 分钟：提醒回到 PENDING，更新时间并重新注册闹钟；
+ * - 稍后 15 或 60 分钟：提醒回到 PENDING，更新时间并重新注册闹钟；
  * - 忽略：提醒置为 DISMISSED，取消闹钟并不再进入主动扫描；
  * - 两种反馈都会收起通知、写固定码诊断（只含提醒 ID，不含标题正文）并通知 UI 刷新。
  */
@@ -48,7 +48,14 @@ class ProactiveActionReceiver : BroadcastReceiver() {
 
         when (action) {
             ACTION_SNOOZE -> {
-                val snoozed = ProactiveNotificationFeedback.snoozed(reminder, now)
+                val requestedMinutes = intent.getIntExtra(
+                    EXTRA_SNOOZE_MINUTES,
+                    ProactiveNotificationFeedback.SNOOZE_MINUTES,
+                )
+                val minutes = requestedMinutes.takeIf {
+                    it in ProactiveNotificationFeedback.ALLOWED_SNOOZE_MINUTES
+                } ?: ProactiveNotificationFeedback.SNOOZE_MINUTES
+                val snoozed = ProactiveNotificationFeedback.snoozed(reminder, now, minutes)
                 repository.save(snoozed)
                 ReminderScheduler(context).schedule(snoozed.id, snoozed.triggerAt, snoozed.title)
                 handle.diagnostics.record(
@@ -57,7 +64,7 @@ class ProactiveActionReceiver : BroadcastReceiver() {
                     ProactiveScanPolicy.SNOOZED_CODE,
                     mapOf(
                         "reminderId" to reminderId,
-                        "minutes" to ProactiveNotificationFeedback.SNOOZE_MINUTES.toString(),
+                        "minutes" to minutes.toString(),
                     ),
                 )
             }
@@ -87,6 +94,7 @@ class ProactiveActionReceiver : BroadcastReceiver() {
         const val ACTION_SNOOZE: String = "com.zhuli.assistant.proactive.ACTION_SNOOZE"
         const val ACTION_DISMISS: String = "com.zhuli.assistant.proactive.ACTION_DISMISS"
         const val EXTRA_REMINDER_ID: String = "zhuli.extra.proactiveReminderId"
+        const val EXTRA_SNOOZE_MINUTES: String = "zhuli.extra.proactiveSnoozeMinutes"
 
         private val actionScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     }

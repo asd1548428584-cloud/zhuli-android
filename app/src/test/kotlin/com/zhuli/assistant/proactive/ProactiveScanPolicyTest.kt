@@ -5,6 +5,7 @@ import com.zhuli.assistant.core.brief.ProactiveGateConfig
 import com.zhuli.assistant.core.brief.ProactiveGateDecision
 import com.zhuli.assistant.core.model.diagnostics.DiagnosticEvent
 import com.zhuli.assistant.core.model.diagnostics.DiagnosticSeverity
+import com.zhuli.assistant.core.privacy.DiagnosticAttributePolicy
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import org.junit.Test
@@ -119,5 +120,32 @@ class ProactiveScanPolicyTest {
     fun settingsWhitelistParsingTrimsDropsBlanksAndRejectsControls() {
         assertThat(ProactiveSettings.parseIds(" rem-a, ,rem-b ,rem-c\u0001")).containsExactly("rem-a", "rem-b")
         assertThat(ProactiveSettings.parseIds("")).isEmpty()
+    }
+
+    @Test
+    fun dedupeWorksWithDigestWhenRawTriggerAttributeIsDroppedBySanitizer() {
+        val digest = ProactiveScanPolicy.triggerDigest(trigger)
+        val event = DiagnosticEvent(
+            occurredAt = noon - 5 * 60_000L,
+            severity = DiagnosticSeverity.INFO,
+            category = ProactiveScanPolicy.CATEGORY,
+            code = ProactiveScanPolicy.DELIVERED_CODE,
+            attributes = mapOf("reminderId" to "rem-1", "triggerDigest" to digest),
+        )
+        assertThat(
+            DiagnosticAttributePolicy.sanitize(
+                mapOf("reminderId" to "rem-1", "triggerDigest" to digest),
+            ),
+        ).hasSize(2)
+        assertThat(
+            ProactiveScanPolicy.decide(
+                reminderId = "rem-1",
+                triggerAtMillis = trigger,
+                config = ProactiveGateConfig(),
+                deliveredEvents = listOf(event),
+                nowMillis = noon,
+                zone = zone,
+            ),
+        ).isEqualTo(ProactiveGateDecision.ALREADY_NOTIFIED)
     }
 }

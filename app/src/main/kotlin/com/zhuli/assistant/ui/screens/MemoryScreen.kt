@@ -3,6 +3,8 @@ package com.zhuli.assistant.ui.screens
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -42,6 +44,7 @@ import com.zhuli.assistant.ui.components.SectionHeader
  * 记忆管理页（A4/A5）：状态摘要、检索、候选接受/拒绝、事实纠正/删除。
  * 全部文本中文；不显示 API Key；证据只显示已存的安全摘要。
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MemoryScreen(
     state: MemoryUiState,
@@ -125,9 +128,9 @@ fun MemoryScreen(
         item { SectionHeader(title = "事实管理", subtitle = "共 ${state.facts.size} 条，最多展示 50 条") }
         item {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     TextButton(
                         onClick = {
@@ -155,9 +158,9 @@ fun MemoryScreen(
                     }
                 }
                 if (batchMode.value == 1) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
+                    FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Text(
                             "已选 ${selectedActiveIds.size} 条",
@@ -181,9 +184,9 @@ fun MemoryScreen(
                     }
                 }
                 if (batchMode.value == 2) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
+                    FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Text(
                             "已选 ${selectedDeletedIds.size} 条",

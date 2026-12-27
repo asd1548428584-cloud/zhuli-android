@@ -40,4 +40,17 @@ class ProactiveNotificationFeedbackTest {
         assertThat(dismissed.updatedAt).isEqualTo(now)
         assertThat(dismissed.id).isEqualTo("rem-1")
     }
+
+    @Test
+    fun snoozeSupportsSixtyMinuteOption() {
+        val snoozed = ProactiveNotificationFeedback.snoozed(
+            record,
+            now,
+            ProactiveNotificationFeedback.SNOOZE_LONG_MINUTES,
+        )
+        assertThat(snoozed.triggerAt).isEqualTo(now + 60 * 60_000L)
+        assertThat(snoozed.status).isEqualTo(ReminderStatus.PENDING)
+        assertThat(snoozed.updatedAt).isEqualTo(now)
+        assertThat(snoozed.firedAt).isNull()
+    }
 }

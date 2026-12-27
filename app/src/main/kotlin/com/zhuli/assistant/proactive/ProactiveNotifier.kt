@@ -22,7 +22,7 @@ interface ProactiveNotificationSink {
  * P6：主动补发通知。
  *
  * - 独立渠道 `zhuli_proactive`，与普通提醒渠道分开，用户可单独关闭；
- * - 通知带「稍后 15 分钟」「忽略」两个反馈动作（显式广播到应用内 Receiver）；
+ * - 通知带「稍后 15 分钟」「稍后 60 分钟」「忽略」三个反馈动作（显式广播到应用内 Receiver）；
  * - 成功展示后取消该提醒仍在注册的旧闹钟，避免同一提醒再次弹出造成重复打扰；
  * - POST_NOTIFICATIONS 未授权时安全返回 false，不崩溃、不误记为已送达。
  *
@@ -53,7 +53,7 @@ class AndroidProactiveNotifier(
             launchIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        fun actionIntent(action: String, tag: String): PendingIntent {
+        fun actionIntent(action: String, tag: String, snoozeMinutes: Int? = null): PendingIntent {
             val intent = Intent(context, ProactiveActionReceiver::class.java)
                 .setAction(action)
                 .setData(
@@ -65,6 +65,9 @@ class AndroidProactiveNotifier(
                         .build(),
                 )
                 .putExtra(ProactiveActionReceiver.EXTRA_REMINDER_ID, reminder.id)
+            if (snoozeMinutes != null) {
+                intent.putExtra(ProactiveActionReceiver.EXTRA_SNOOZE_MINUTES, snoozeMinutes)
+            }
             return PendingIntent.getBroadcast(
                 context,
                 ReminderScheduler.requestCodeFor("proactive-${reminder.id}-$tag"),
@@ -87,6 +90,17 @@ class AndroidProactiveNotifier(
                     0,
                     "稍后 ${ProactiveNotificationFeedback.SNOOZE_MINUTES} 分钟",
                     actionIntent(ProactiveActionReceiver.ACTION_SNOOZE, "snooze"),
+                ).build(),
+            )
+            .addAction(
+                NotificationCompat.Action.Builder(
+                    0,
+                    "稍后 ${ProactiveNotificationFeedback.SNOOZE_LONG_MINUTES} 分钟",
+                    actionIntent(
+                        ProactiveActionReceiver.ACTION_SNOOZE,
+                        "snooze-long",
+                        ProactiveNotificationFeedback.SNOOZE_LONG_MINUTES,
+                    ),
                 ).build(),
             )
             .addAction(

@@ -5,6 +5,7 @@ import com.zhuli.assistant.core.brief.ProactiveGateDecision
 import com.zhuli.assistant.core.brief.ProactiveGateInput
 import com.zhuli.assistant.core.brief.ProactiveNotificationGate
 import com.zhuli.assistant.core.model.diagnostics.DiagnosticEvent
+import java.security.MessageDigest
 import java.time.Instant
 import java.time.ZoneId
 
@@ -33,9 +34,14 @@ object ProactiveScanPolicy {
         // 诊断是“已发生”的事实；刚写入的送达事件可能因系统校时/回拨比下一次扫描的墙钟略晚。
         // 不能因此把它当成未来事件忽略，否则同一条提醒会被再次送达；全部已记录送达事件都参与去重/计数。
         val deliveredAtOrBeforeNow = deliveredEvents
+        val expectedDigest = triggerDigest(triggerAtMillis)
         val alreadyDelivered = deliveredAtOrBeforeNow.any { event ->
             event.attributes["reminderId"] == reminderId &&
-                event.attributes["triggerAt"] == triggerAtMillis.toString()
+                (
+                    event.attributes["triggerDigest"] == expectedDigest ||
+                        // 兼容旧诊断：未升级事件没有 triggerDigest，仍用原始 triggerAt 比对。
+                        event.attributes["triggerAt"] == triggerAtMillis.toString()
+                    )
         }
         val zonedNow = Instant.ofEpochMilli(nowMillis).atZone(zone)
         val startOfDayMillis = zonedNow.toLocalDate().atStartOfDay(zone).toInstant().toEpochMilli()
@@ -54,4 +60,14 @@ object ProactiveScanPolicy {
             ),
         )
     }
+
+    /**
+     * triggerAt 是 13 位 epoch 毫秒，可能被 SecretScanner 误判为银行卡而让诊断属性被净化丢弃。
+     * 改用不可逆摘要作为去重 token（仅 24 位十六进制，白名单安全，不泄露可读时间戳）。
+     */
+    fun triggerDigest(triggerAtMillis: Long): String =
+        MessageDigest.getInstance("SHA-256")
+            .digest("proactive-trigger:$triggerAtMillis".toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+            .take(24)
 }

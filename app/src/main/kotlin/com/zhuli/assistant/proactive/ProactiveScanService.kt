@@ -58,7 +58,7 @@ class ProactiveScanService(
             val shown = runCatching { sink.show(reminder) }.getOrDefault(false)
             val attrs = mapOf(
                 "reminderId" to reminder.id,
-                "triggerAt" to reminder.triggerAt.toString(),
+                "triggerDigest" to ProactiveScanPolicy.triggerDigest(reminder.triggerAt),
             )
             if (shown) {
                 handle.diagnostics.record(
