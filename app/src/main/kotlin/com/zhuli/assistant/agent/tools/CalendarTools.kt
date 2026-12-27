@@ -154,15 +154,10 @@ class CreateCalendarEventTool(
     /** 选第一个非本地/设备占位的日历；失败返回 null。 */
     private fun pickCalendarId(): Long? = try {
         val uri = CalendarContract.Calendars.CONTENT_URI
-        val projection = arrayOf(CalendarContract.Calendars._ID, CalendarContract.Calendars.ACCOUNT_NAME)
+        val projection = arrayOf(CalendarContract.Calendars._ID)
         context.contentResolver.query(uri, projection, null, null, null)?.use { cursor ->
-            val idIndex = cursor.getColumnIndex(CalendarContract.Calendars._ID)
-            while (cursor.moveToNext()) {
-                val id = cursor.getLong(idIndex)
-                return@use id
-            }
+            if (cursor.moveToFirst()) cursor.getLong(0) else null
         }
-        null
     } catch (_: Exception) {
         null
     }
