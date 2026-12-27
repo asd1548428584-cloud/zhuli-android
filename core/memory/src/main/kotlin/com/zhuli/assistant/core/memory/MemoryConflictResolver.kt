@@ -112,20 +112,13 @@ object MemoryConflictResolver {
             return buildUpdate(candidate, existingActive, candidate.value, input, isUser = isUserCorrection)
         }
 
-        // P4-4：规则可自动判定的情形不打扰用户，也不覆盖用户确认过的事实：
-        // 1) 模型推断 vs 用户明确/确认/纠正过的事实 → 自动保留用户事实；
-        // 2) 新候选置信度明显低于旧值（差 ≥ 0.2）→ 自动保留旧值。
-        val userBasis = existingActive.basis == MemoryBasis.USER_EXPLICIT ||
-            existingActive.basis == MemoryBasis.USER_CONFIRMED ||
-            existingActive.basis == MemoryBasis.USER_CORRECTION
-        if (candidate.proposedBy == SourceTrust.MODEL_INFERENCE && userBasis) {
-            return Resolution.Noop("AUTO_KEEP_USER_FACT: 模型推断不覆盖用户明确/确认过的事实")
-        }
+        // P4-4：规则可自动判定的情形不打扰用户：新候选置信度明显低于旧值（差 ≥ 0.2）
+        // → 自动保留旧值；其余（含模型推断）仍进入待确认，绝不自动覆盖。
         if (candidate.confidence + AUTO_KEEP_CONFIDENCE_GAP <= existingActive.confidence) {
             return Resolution.Noop("AUTO_LOW_CONFIDENCE_KEEP_OLD: 新候选置信度明显低于既有事实，自动保留旧值")
         }
 
-        // 其余模型推断/外部来源与旧 ACTIVE 冲突 → 待定，绝不自动覆盖
+        // 模型推断/外部来源与旧 ACTIVE 冲突 → 待定，绝不自动覆盖
         return Resolution.ConflictPending(candidate, existingActive)
     }
 
