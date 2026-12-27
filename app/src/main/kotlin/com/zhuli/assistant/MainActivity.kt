@@ -87,6 +87,7 @@ class MainActivity : ComponentActivity() {
                         onMemoryRejectCandidate = memoryViewModel::rejectCandidate,
                         onMemoryCorrectFact = memoryViewModel::correctFact,
                     onMemoryDeleteFact = memoryViewModel::deleteFact,
+                    onMemoryDeleteFacts = memoryViewModel::deleteFacts,
                     onMemoryPurgeFact = memoryViewModel::requestPurgeFact,
                     onMemoryConfirmPurge = memoryViewModel::confirmPurgeFact,
                     onMemoryCancelPurge = memoryViewModel::cancelPurgeFact,

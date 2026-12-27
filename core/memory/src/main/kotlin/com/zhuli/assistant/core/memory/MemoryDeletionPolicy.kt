@@ -23,4 +23,7 @@ data class MemoryDeletionImpact(
  */
 object MemoryDeletionPolicy {
     fun canPurge(status: MemoryStatus): Boolean = status == MemoryStatus.DELETED
+
+    /** 批量软删除只允许 ACTIVE 事实；其他状态（含已删除/候选/被取代）不会被重复删除。 */
+    fun canSoftDelete(status: MemoryStatus): Boolean = status == MemoryStatus.ACTIVE
 }

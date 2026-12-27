@@ -379,6 +379,55 @@ class MemoryViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     /**
+     * 批量软删除：仅处理仍为 ACTIVE 的事实，逐条写墓碑与 DELETE 修订（保留证据/修订历史），
+     * 不执行任何物理删除。重复/失效 id 会被跳过；无匹配时给出提示。
+     */
+    fun deleteFacts(factIds: Set<String>) {
+        val ready = handle ?: return
+        val repo = memoryRepository ?: return
+        if (_uiState.value.busy || factIds.isEmpty()) return
+        _uiState.update { it.copy(busy = true, message = null, pendingPurge = null) }
+        viewModelScope.launch {
+            val deleted = withContext(Dispatchers.IO) {
+                var count = 0
+                val now = System.currentTimeMillis()
+                for (id in factIds) {
+                    val fact = repo.getFact(id) ?: continue
+                    if (!MemoryDeletionPolicy.canSoftDelete(fact.status)) continue
+                    if (!repo.tombstone(fact.id, "用户批量删除")) continue
+                    repo.addRevision(
+                        MemoryRevisionPlanner.planRevision(
+                            memoryId = fact.id,
+                            revisionNo = (fact.revision + 1).coerceAtLeast(1),
+                            changeKind = MemoryChangeKind.DELETE,
+                            beforeFact = fact,
+                            afterFact = null,
+                            reason = "用户批量删除",
+                            actor = SourceTrust.USER_EXPLICIT,
+                            sourceId = null,
+                            now = now,
+                        ),
+                    )
+                    count++
+                }
+                count
+            }
+            _uiState.update {
+                it.copy(
+                    busy = false,
+                    message = if (deleted > 0) {
+                        "已批量删除 $deleted 条事实（墓碑保留证据与修订历史）"
+                    } else {
+                        "未删除：所选记忆不存在或已不是有效状态"
+                    },
+                )
+            }
+            if (deleted > 0) container.notifyDataChanged()
+            refreshAll(ready)
+        }
+    }
+
+    /**
      * 请求彻底删除：只允许 DELETED 墓碑，先加载影响预览，等待 UI 二次确认后才真正执行。
      * 此函数本身不删除任何数据。
      */

@@ -123,7 +123,8 @@ class ProactiveScanInstrumentedTest {
 
             // 2) 同一触发时刻再次扫描：去重，不重复发。
             val second = service.scan(handle, notifier)
-            assertEquals(deliveredAfterFirst, deliveredCountForThisReminder())
+            // 只断言本次直接扫描的结果，避免把后台并发扫描写入的诊断计数误判为本次重复送达。
+            assertEquals(0, second.deliveredCount)
             assertTrue(second.suppressedCount >= 1)
 
             // 3) 点“稍后 15 分钟”：提醒回到 PENDING 且时间后移，通知收起，写 PROACTIVE_SNOOZED。

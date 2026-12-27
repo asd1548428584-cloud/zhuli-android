@@ -13,6 +13,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -20,6 +21,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,12 +49,18 @@ fun MemoryScreen(
     onRejectCandidate: (String) -> Unit,
     onCorrectFact: (String, String) -> Unit,
     onDeleteFact: (String) -> Unit,
+    onDeleteFacts: (Set<String>) -> Unit,
     onPurgeFact: (String) -> Unit,
     onConfirmPurge: () -> Unit,
     onCancelPurge: () -> Unit,
     onClearMessage: () -> Unit,
 ) {
     val editing = remember { mutableStateMapOf<String, String>() }
+    val selectionMode = remember { mutableStateOf(false) }
+    val selected = remember { mutableStateMapOf<String, Boolean>() }
+    val confirmBatch = remember { mutableStateOf(false) }
+    val activeFacts = state.facts.take(50).filter { it.status == "ACTIVE" }
+    val selectedActiveIds = activeFacts.filter { selected[it.id] == true }.map { it.id }.toSet()
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier.fillMaxSize().testTag("screen_memory"),
@@ -103,6 +111,47 @@ fun MemoryScreen(
         }
 
         item { SectionHeader(title = "事实管理", subtitle = "共 ${state.facts.size} 条，最多展示 50 条") }
+        item {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                TextButton(
+                    onClick = {
+                        selectionMode.value = !selectionMode.value
+                        if (!selectionMode.value) {
+                            selected.clear()
+                            confirmBatch.value = false
+                        }
+                    },
+                    enabled = !state.busy,
+                    modifier = Modifier.testTag("memory_batch_toggle"),
+                ) {
+                    Text(if (selectionMode.value) "退出批量" else "批量选择")
+                }
+                if (selectionMode.value) {
+                    Text(
+                        "已选 ${selectedActiveIds.size} 条",
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.testTag("memory_batch_count"),
+                    )
+                    TextButton(
+                        onClick = { activeFacts.forEach { selected[it.id] = true } },
+                        enabled = !state.busy && activeFacts.isNotEmpty(),
+                        modifier = Modifier.testTag("memory_batch_select_all"),
+                    ) {
+                        Text("全选")
+                    }
+                    OutlinedButton(
+                        onClick = { confirmBatch.value = true },
+                        enabled = !state.busy && selectedActiveIds.isNotEmpty(),
+                        modifier = Modifier.testTag("memory_batch_delete"),
+                    ) {
+                        Text("删除所选")
+                    }
+                }
+            }
+        }
         if (state.facts.isEmpty()) {
             item {
                 EmptyState(
@@ -122,6 +171,9 @@ fun MemoryScreen(
                 isEditing = editing.containsKey(fact.id),
                 onCancelCorrection = { editing.remove(fact.id) },
                 onDelete = { onDeleteFact(fact.id) },
+                showSelect = selectionMode.value && fact.status == "ACTIVE",
+                selected = selected[fact.id] == true,
+                onToggleSelect = { selected[fact.id] = !(selected[fact.id] ?: false) },
                 onPurge = { onPurgeFact(fact.id) },
                 busy = state.busy,
             )
@@ -160,6 +212,50 @@ fun MemoryScreen(
                         onClick = onCancelPurge,
                         enabled = !state.busy,
                         modifier = Modifier.testTag("memory_purge_cancel"),
+                    ) {
+                        Text("取消")
+                    }
+                },
+            )
+        }
+
+        if (confirmBatch.value) {
+            AlertDialog(
+                onDismissRequest = { confirmBatch.value = false },
+                title = { Text("批量删除所选记忆？") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            "将把 ${selectedActiveIds.size} 条有效记忆标记为已删除（墓碑），" +
+                                "并分别写入一条删除修订。",
+                        )
+                        Text(
+                            "证据与修订历史会保留，不会执行彻底清理；请确认所选事实。",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            val ids = selectedActiveIds
+                            confirmBatch.value = false
+                            selectionMode.value = false
+                            selected.clear()
+                            if (ids.isNotEmpty()) onDeleteFacts(ids)
+                        },
+                        enabled = !state.busy && selectedActiveIds.isNotEmpty(),
+                        modifier = Modifier.testTag("memory_batch_confirm"),
+                    ) {
+                        Text("确认批量删除")
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = { confirmBatch.value = false },
+                        enabled = !state.busy,
+                        modifier = Modifier.testTag("memory_batch_cancel"),
                     ) {
                         Text("取消")
                     }
@@ -332,6 +428,9 @@ private fun FactCard(
     onSaveCorrection: () -> Unit,
     onCancelCorrection: () -> Unit,
     onDelete: () -> Unit,
+    showSelect: Boolean,
+    selected: Boolean,
+    onToggleSelect: () -> Unit,
     onPurge: () -> Unit,
     busy: Boolean,
     isEditing: Boolean,
@@ -339,6 +438,14 @@ private fun FactCard(
     Card(modifier = Modifier.fillMaxWidth().testTag("memory_fact_${fact.id}")) {
         Column(Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                if (showSelect) {
+                    Checkbox(
+                        checked = selected,
+                        onCheckedChange = { onToggleSelect() },
+                        enabled = !busy,
+                        modifier = Modifier.testTag("memory_fact_${fact.id}_select"),
+                    )
+                }
                 Text(
                     "${fact.subjectName ?: "用户"}｜${fact.predicate}：${fact.value}",
                     style = MaterialTheme.typography.bodyMedium,

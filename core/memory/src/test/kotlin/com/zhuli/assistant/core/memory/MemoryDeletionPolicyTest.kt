@@ -20,4 +20,14 @@ class MemoryDeletionPolicyTest {
         assertThat(impact.totalLinkedRows).isEqualTo(6)
         assertThat(MemoryDeletionImpact.EMPTY.totalLinkedRows).isEqualTo(0)
     }
+
+    @Test
+    fun batchSoftDeleteOnlyAcceptsActiveFacts() {
+        assertThat(MemoryDeletionPolicy.canSoftDelete(MemoryStatus.ACTIVE)).isTrue()
+        assertThat(MemoryDeletionPolicy.canSoftDelete(MemoryStatus.DELETED)).isFalse()
+        assertThat(MemoryDeletionPolicy.canSoftDelete(MemoryStatus.CANDIDATE)).isFalse()
+        assertThat(MemoryDeletionPolicy.canSoftDelete(MemoryStatus.SUPERSEDED)).isFalse()
+        assertThat(MemoryDeletionPolicy.canSoftDelete(MemoryStatus.REJECTED)).isFalse()
+        assertThat(MemoryDeletionPolicy.canSoftDelete(MemoryStatus.EXPIRED)).isFalse()
+    }
 }
