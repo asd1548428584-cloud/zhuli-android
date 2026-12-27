@@ -390,7 +390,7 @@ object BackgroundRuntime {
         }.getOrNull()
     }
 
-    /** P4：每天幂等入队记忆维护（只清理非 ACTIVE / 孤儿事实的残留向量）；由周期 Worker 触发。 */
+    /** P4：每天幂等入队记忆维护（清理非 ACTIVE/孤儿向量，并可选清理当前空间之外的 ACTIVE 旧空间向量）；由周期 Worker 触发。 */
     suspend fun ensureMemoryMaintenanceScheduled(handle: AppContainer.Bootstrapped): String? {
         val jobs = BackgroundJobRepository(handle.database.backgroundJobDao())
         val now = System.currentTimeMillis()

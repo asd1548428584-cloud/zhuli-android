@@ -77,7 +77,7 @@ class BackgroundEligibilityTest {
     @Test
     fun networkJobsRequireNetwork() {
         assertThat(JobNetworkRequirements.requiresNetwork(JobType.BATCH_ANALYZE)).isTrue()
-        assertThat(JobNetworkRequirements.requiresNetwork(JobType.MEMORY_MAINTENANCE)).isTrue()
+        assertThat(JobNetworkRequirements.requiresNetwork(JobType.MEMORY_MAINTENANCE)).isFalse()
         assertThat(JobNetworkRequirements.requiresNetwork(JobType.EMBEDDING_REBUILD)).isTrue()
     }
 

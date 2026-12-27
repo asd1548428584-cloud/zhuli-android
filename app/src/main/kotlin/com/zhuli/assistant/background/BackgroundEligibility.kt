@@ -75,7 +75,6 @@ enum class EligibilityDecision {
 object JobNetworkRequirements {
     private val NETWORK_JOB_TYPES = setOf(
         JobType.BATCH_ANALYZE,
-        JobType.MEMORY_MAINTENANCE,
         JobType.EMBEDDING_REBUILD,
     )
 

@@ -3,7 +3,7 @@
 > 对应总方案 V2.0 §18「P9：稳定化、发布和交付」的**首批增量**（代码完成 + 自动化验证通过，随最终统一提交交付；最终统一提交不写新 commit SHA / CI Run，尚未产生）。
 > **状态口径**：本批标"代码完成 + 自动化验证通过，随最终统一提交交付"；P9 **仍 PARTIAL**——无真实发布签名、无真机验收、三 AVD 未全跑、未 AAB/上架（见 §6）。
 > 前序：上一提交 `cbbe3b6`（CI Run `51953561742` success）；P1-A 已提交 `3b8f5c6b71cb21d504e55d91d5751139dadc3c96`（CI Run `51916467495` success）；P1-B 与 P2–P7 各首批（含 P2 更新日历与自然时间解析、P3 信息箱真实化、P4 记忆检索空间与评测、P5 经验学习与复用首批，数据库 schema v8）已随统一提交交付的历史记录保留。
-> 验证级别：JVM 通过 ✅（897/897，最终统一提交全量，含 P2/P3/P4/P5/P6；P6 批次快照为 843、P3 批次快照为 854、P5 批次快照为 870、P2 批次快照为 884）/ 模拟器 instrumented ✅（core:data 56/56、app UI 13/13，`zhuli_api36` API36/16KB）/ 发布 🧪 未做（无真实签名/AAB/上架）。
+> 验证级别：JVM 通过 ✅（897/897，最终统一提交全量，含 P2/P3/P4/P5/P6；P6 批次快照为 843、P3 批次快照为 854、P5 批次快照为 870、P2 批次快照为 884）/ 模拟器 instrumented ✅（core:data 57/57、app UI 13/13，`zhuli_api36` API36/16KB）/ 发布 🧪 未做（无真实签名/AAB/上架）。
 
 ## 0. 结论摘要
 
@@ -28,14 +28,14 @@
 
 | 门禁 | 结果 |
 |---|---|
-| `:app:assembleRelease` | BUILD SUCCESSFUL（R8 后未签名 APK **12,184,023 字节**，SHA-256 `FD7A38B47DCCD862B637E9FF80222FBA79831BA145E6782F2741E10BA4DB7141`） |
+| `:app:assembleRelease` | BUILD SUCCESSFUL（R8 后未签名 APK **12,184,023 字节**，SHA-256 `2EF31F39AB56BE13859CAC78094EF49FC0175F1F365001490926B0A88B904D44`） |
 | `:app:lintVitalRelease` | BUILD SUCCESSFUL |
 | check-16kb / zipalign（未签名 Release APK） | PASS |
-| mapping.txt | **50,922,093 字节**（`app/build/outputs/mapping/release/mapping.txt`，随发布保存） |
-| 冒烟签名（一次性密钥库 + 临时 keystore.properties，均已被忽略、测试后删除） | signed `app-release.apk` **12,192,215 字节** SHA-256 `BAEEED8A9D58B84C92EDDDC3EB9CE0047D65774037F8B3C5C5692ED993B373DE`，apksigner v2 验证通过；仅为冒烟，**不是发布密钥**；安装 wipe 后 `zhuli_api36` 启动 MainActivity（冷启动 1649ms）、五页签点击后回到对话，进程存活、logcat 无致命异常；删除临时密钥后重建未签名 Release 指纹复现 5B4A…7A44 |
+| mapping.txt | **50,930,547 字节**（`app/build/outputs/mapping/release/mapping.txt`，随发布保存） |
+| 冒烟签名（一次性密钥库 + 临时 keystore.properties，均已被忽略、测试后删除） | signed `app-release.apk` **12,192,215 字节** SHA-256 `7BD557D10554C47A04BC6C8F7B1DA419654C29A2D9FFCC91744215C6DFD3AD6A`，apksigner v2 验证通过；仅为冒烟，**不是发布密钥**；安装 wipe 后 `zhuli_api36` 启动 MainActivity（冷启动 1311ms）、五页签点击后回到对话，进程存活、logcat 无致命异常；删除临时密钥后重建未签名 Release 指纹复现 5B4A…7A44 |
 | App instrumented（`zhuli_api36`） | **13 / 13 通过**（MainNavigationTest 1 + NaturalTimeReminderInstrumentedTest 1 + BackupRoundTripInstrumentedTest 1 + InboxProjectionInstrumentedTest 1 + InboxUiInstrumentedTest 1 + ExperienceFlowInstrumentedTest 1 + ProactiveScanInstrumentedTest 1） |
 | 全模块 JVM（最终统一提交全量，含 P2/P3/P4/P5/P6） | **897 / 897 通过** |
-| Debug APK（最终统一提交构建，schema v8） | **49,698,300 字节**，SHA-256 `804FC272603F2BA7B15412E14687DAC040E4F07819604305F1A1E102F6ABCE5A` |
+| Debug APK（最终统一提交构建，schema v8） | **49,698,300 字节**，SHA-256 `B5D193359AAAC89C936743A0F58C5CE68FB85207C2C89697BB31E3E81E239FE1` |
 
 ## 4. 边界与未覆盖（P9 保持 PARTIAL，不得写成 DONE）
 

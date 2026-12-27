@@ -30,7 +30,9 @@ object ProactiveScanPolicy {
         nowMillis: Long,
         zone: ZoneId = ZoneId.systemDefault(),
     ): ProactiveGateDecision {
-        val deliveredAtOrBeforeNow = deliveredEvents.filter { it.occurredAt <= nowMillis }
+        // 诊断是“已发生”的事实；刚写入的送达事件可能因系统校时/回拨比下一次扫描的墙钟略晚。
+        // 不能因此把它当成未来事件忽略，否则同一条提醒会被再次送达；全部已记录送达事件都参与去重/计数。
+        val deliveredAtOrBeforeNow = deliveredEvents
         val alreadyDelivered = deliveredAtOrBeforeNow.any { event ->
             event.attributes["reminderId"] == reminderId &&
                 event.attributes["triggerAt"] == triggerAtMillis.toString()

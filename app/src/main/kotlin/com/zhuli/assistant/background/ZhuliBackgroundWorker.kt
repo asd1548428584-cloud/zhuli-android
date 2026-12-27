@@ -32,7 +32,7 @@ class ZhuliBackgroundWorker(context: Context, params: WorkerParameters) : Corout
                 BackgroundRuntime.ensureBriefScheduled(outcome.handle)
                 // P6：周期入队主动扫描（15 分钟去重桶），由 PROACTIVE_SCAN handler 执行。
                 BackgroundRuntime.ensureProactiveScanScheduled(outcome.handle)
-                // P4：每天幂等入队记忆维护（清理非 ACTIVE / 孤儿事实的残留向量）。
+                // P4：每天幂等入队记忆维护（清理非 ACTIVE/孤儿向量与当前空间之外的旧空间向量）。
                 BackgroundRuntime.ensureMemoryMaintenanceScheduled(outcome.handle)
                 BackgroundRuntime.processDueJobs(
                     handle = outcome.handle,

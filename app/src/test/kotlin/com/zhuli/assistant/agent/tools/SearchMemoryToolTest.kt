@@ -160,4 +160,6 @@ private object NoopEmbeddingDao : MemoryEmbeddingDao {
     override suspend fun distinctSpaces() = emptyList<String>()
     override suspend fun countEmbeddingsForNonActiveFacts() = 0
     override suspend fun deleteEmbeddingsForNonActiveFacts() = 0
+    override suspend fun activeEmbeddingSpaces() = emptyList<String>()
+    override suspend fun deleteActiveEmbeddingsOutsideSpace(keepSpace: String) = 0
 }

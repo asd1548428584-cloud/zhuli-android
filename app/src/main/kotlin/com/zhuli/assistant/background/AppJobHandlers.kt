@@ -1,5 +1,6 @@
 package com.zhuli.assistant.background
 
+import com.zhuli.assistant.core.ai.EmbeddingSpaceSelection
 import com.zhuli.assistant.core.ai.OpenAiCompatibleEmbeddingClient
 import com.zhuli.assistant.core.data.repository.BackgroundJobRepository
 import com.zhuli.assistant.core.data.repository.JobType
@@ -150,8 +151,9 @@ object AppJobHandlers {
     }
 
     /**
-     * P4：记忆维护。只清理非 ACTIVE / 已不存在事实的残留向量；不删除墓碑、证据、修订或 ACTIVE 向量，
-     * 不需要 Provider/Key、不消耗模型预算。由周期 Worker 每日幂等入队。
+     * P4：记忆维护。清理非 ACTIVE / 已不存在事实的残留向量；当能按当前 active Provider + embedding 模型
+     * 确定性选出当前空间时，再清理 ACTIVE 事实在其他空间的旧模型向量。不删除墓碑、证据、修订或当前空间
+     * ACTIVE 向量；不调用 Provider/Key、不消耗模型预算、不需要网络。由周期 Worker 每日幂等入队。
      */
     private class MemoryMaintenanceHandler(private val container: AppContainer) : BackgroundRuntime.JobHandler {
         override suspend fun handle(
@@ -162,28 +164,52 @@ object AppJobHandlers {
             val handle = (container.bootstrap() as? AppContainer.BootOutcome.Ready)?.handle
                 ?: return BackgroundRuntime.JobResult.RetryWait("BOOTSTRAP_NOT_READY")
             val repo = memoryRepository(handle)
-            reporter.report(0, 3, null)
+            reporter.report(0, 4, null)
             val before = try {
                 repo.staleEmbeddingCount()
             } catch (_: Exception) {
                 return BackgroundRuntime.JobResult.RetryWait("MEMORY_MAINTENANCE_FAILED")
             }
-            reporter.report(1, 3, null)
+            reporter.report(1, 4, null)
             val removed = try {
                 repo.purgeStaleEmbeddings()
             } catch (_: Exception) {
                 return BackgroundRuntime.JobResult.RetryWait("MEMORY_MAINTENANCE_FAILED")
             }
-            reporter.report(2, 3, null)
+            reporter.report(2, 4, null)
+            var removedOldSpaces = 0
+            val currentConfig = handle.providers.active()
+            if (currentConfig != null) {
+                val embeddingModel = handle.settings.read(EMBEDDING_MODEL_ID)?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: currentConfig.modelId
+                val counts = try {
+                    repo.activeVectorCountBySpace()
+                } catch (_: Exception) {
+                    return BackgroundRuntime.JobResult.RetryWait("MEMORY_MAINTENANCE_FAILED")
+                }
+                val keepSpace = EmbeddingSpaceSelection.select(counts, currentConfig.id, embeddingModel)
+                if (keepSpace != null) {
+                    removedOldSpaces = try {
+                        repo.purgeActiveEmbeddingsOutsideSpace(keepSpace)
+                    } catch (_: Exception) {
+                        return BackgroundRuntime.JobResult.RetryWait("MEMORY_MAINTENANCE_FAILED")
+                    }
+                }
+            }
+            reporter.report(3, 4, null)
             runCatching {
                 handle.diagnostics.record(
                     DiagnosticSeverity.INFO,
                     "MEMORY_MAINTENANCE",
                     "MEMORY_MAINTENANCE_COMPLETED",
-                    mapOf("stale" to before.toString(), "removed" to removed.toString()),
+                    mapOf(
+                        "stale" to before.toString(),
+                        "removed" to removed.toString(),
+                        "removedOldSpaces" to removedOldSpaces.toString(),
+                    ),
                 )
             }
-            reporter.report(3, 3, null)
+            reporter.report(4, 4, null)
             return BackgroundRuntime.JobResult.Success
         }
     }

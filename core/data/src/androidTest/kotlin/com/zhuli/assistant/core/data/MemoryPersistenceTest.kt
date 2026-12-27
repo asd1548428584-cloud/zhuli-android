@@ -277,6 +277,38 @@ class MemoryPersistenceTest {
     }
 
     @Test
+    fun memoryMaintenancePurgesActiveEmbeddingsOutsideChosenSpace() = runBlocking {
+        repo.upsertFact(
+            MemoryFact(
+                id = "space-active",
+                memoryType = MemoryType.FACT,
+                predicate = "prefers",
+                value = "coffee",
+                scope = MemoryScope.GLOBAL,
+                status = MemoryStatus.ACTIVE,
+                confidence = 0.8,
+                basis = com.zhuli.assistant.core.memory.MemoryBasis.USER_EXPLICIT,
+                observedAt = 1_000L,
+                updatedAt = 1_000L,
+            ),
+        )
+        repo.putEmbedding("space-active", "keep-space", floatArrayOf(0.1f, 0.2f))
+        repo.putEmbedding("space-active", "old-space", floatArrayOf(0.3f, 0.4f))
+        repo.putEmbedding("space-active", "other-provider", floatArrayOf(0.5f, 0.6f))
+
+        assertThat(repo.activeVectorCountBySpace()).containsExactly(
+            "keep-space", 1,
+            "old-space", 1,
+            "other-provider", 1,
+        )
+        assertThat(repo.purgeActiveEmbeddingsOutsideSpace("keep-space")).isEqualTo(2)
+        assertThat(repo.getEmbeddingsFor("space-active").map { it.space }).containsExactly("keep-space")
+        assertThat(repo.activeVectorCountBySpace()).containsExactly("keep-space", 1)
+        // 再次清理无残留且幂等。
+        assertThat(repo.purgeActiveEmbeddingsOutsideSpace("keep-space")).isEqualTo(0)
+    }
+
+    @Test
     fun entitiesAndRelationsRoundTrip() = runBlocking {
         repo.upsertEntity(
             MemoryEntity(

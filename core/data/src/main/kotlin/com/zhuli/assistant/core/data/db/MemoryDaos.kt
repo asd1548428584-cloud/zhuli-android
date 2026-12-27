@@ -203,4 +203,18 @@ interface MemoryEmbeddingDao {
             "WHERE memoryId NOT IN (SELECT id FROM memory_fact WHERE status = 'ACTIVE')",
     )
     suspend fun deleteEmbeddingsForNonActiveFacts(): Int
+
+    /** P4 维护：返回 ACTIVE 事实的向量所在空间（仅 space 列，用于确定性选当前空间与统计支撑数）。 */
+    @Query(
+        "SELECT space FROM memory_embedding " +
+            "WHERE memoryId IN (SELECT id FROM memory_fact WHERE status = 'ACTIVE') ORDER BY space ASC",
+    )
+    suspend fun activeEmbeddingSpaces(): List<String>
+
+    /** P4 维护：删除 ACTIVE 事实在非当前空间的旧向量；当前空间向量与所有墓碑数据不动。 */
+    @Query(
+        "DELETE FROM memory_embedding WHERE space != :keepSpace " +
+            "AND memoryId IN (SELECT id FROM memory_fact WHERE status = 'ACTIVE')",
+    )
+    suspend fun deleteActiveEmbeddingsOutsideSpace(keepSpace: String): Int
 }

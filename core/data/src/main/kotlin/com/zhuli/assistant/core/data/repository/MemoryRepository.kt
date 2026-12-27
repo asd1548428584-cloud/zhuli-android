@@ -310,6 +310,14 @@ class MemoryRepository(
     /** P4 维护：删除非 ACTIVE / 孤儿事实的残留向量，返回删除条数。 */
     suspend fun purgeStaleEmbeddings(): Int = embeddingDao.deleteEmbeddingsForNonActiveFacts()
 
+    /** P4 维护：ACTIVE 事实向量在各空间的条数（用于按当前 Provider/模型选择保留空间）。 */
+    suspend fun activeVectorCountBySpace(): Map<String, Int> =
+        embeddingDao.activeEmbeddingSpaces().groupingBy { it }.eachCount()
+
+    /** P4 维护：删除 ACTIVE 事实在 [keepSpace] 之外空间的旧向量，返回删除条数。 */
+    suspend fun purgeActiveEmbeddingsOutsideSpace(keepSpace: String): Int =
+        embeddingDao.deleteActiveEmbeddingsOutsideSpace(keepSpace)
+
     data class Embedding(
         val memoryId: String,
         val space: String,
