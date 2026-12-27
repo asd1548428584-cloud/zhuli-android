@@ -1,4 +1,4 @@
-﻿package com.zhuli.assistant.ui.screens
+package com.zhuli.assistant.ui.screens
 
 import com.zhuli.assistant.ui.components.accessibleClickable
 
@@ -38,7 +38,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.zhuli.assistant.BuildConfig
@@ -46,6 +48,7 @@ import com.zhuli.assistant.core.model.capability.CapabilityRecord
 import com.zhuli.assistant.core.model.capability.CapabilityState
 import com.zhuli.assistant.core.model.diagnostics.DiagnosticEvent
 import com.zhuli.assistant.core.model.inbox.InboxChannel
+import com.zhuli.assistant.core.model.inbox.InboxPagingPolicy
 import com.zhuli.assistant.core.model.inbox.InboxProcessingStatus
 import com.zhuli.assistant.inbox.InboxItemView
 import com.zhuli.assistant.inbox.InboxSourceView
@@ -273,6 +276,7 @@ private fun InboxOverviewCard(
     var query by rememberSaveable { mutableStateOf("") }
     var channelFilter by rememberSaveable { mutableStateOf("ALL") }
     var statusFilter by rememberSaveable { mutableStateOf("ALL") }
+    var visibleLimit by rememberSaveable { mutableStateOf(InboxPagingPolicy.PAGE_SIZE) }
     var expandedId by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmDeleteId by rememberSaveable { mutableStateOf<String?>(null) }
     val context = LocalContext.current
@@ -304,7 +308,10 @@ private fun InboxOverviewCard(
                     message,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.weight(1f).testTag("inbox_message"),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("inbox_message")
+                        .semantics { liveRegion = LiveRegionMode.Polite },
                 )
                 TextButton(onClick = onClearMessage) { Text("知道了") }
             }
@@ -315,7 +322,10 @@ private fun InboxOverviewCard(
         } else {
             OutlinedTextField(
                 value = query,
-                onValueChange = { query = it },
+                onValueChange = {
+                    query = it
+                    visibleLimit = InboxPagingPolicy.PAGE_SIZE
+                },
                 label = { Text("搜索标题、正文或 canonicalKey") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().testTag("inbox_search"),
@@ -329,7 +339,10 @@ private fun InboxOverviewCard(
                     val channel = value.takeIf { it != "ALL" }?.let { InboxChannel.valueOf(it) }
                     FilterChip(
                         selected = channelFilter == value,
-                        onClick = { channelFilter = value },
+                        onClick = {
+                            channelFilter = value
+                            visibleLimit = InboxPagingPolicy.PAGE_SIZE
+                        },
                         label = {
                             Text(
                                 if (channel == null) "全部 ${items.size}"
@@ -348,7 +361,10 @@ private fun InboxOverviewCard(
                     val status = value.takeIf { it != "ALL" }?.let { InboxProcessingStatus.valueOf(it) }
                     FilterChip(
                         selected = statusFilter == value,
-                        onClick = { statusFilter = value },
+                        onClick = {
+                            statusFilter = value
+                            visibleLimit = InboxPagingPolicy.PAGE_SIZE
+                        },
                         label = { Text(if (status == null) "全部状态" else inboxStatusLabel(status)) },
                         modifier = Modifier.testTag("inbox_filter_status_$value"),
                     )
@@ -356,7 +372,7 @@ private fun InboxOverviewCard(
             }
             Spacer(Modifier.height(4.dp))
             Text(
-                "显示 ${filtered.size.coerceAtMost(MAX_INBOX_VISIBLE)} / 符合 ${filtered.size} / 共 ${items.size} 项" +
+                "显示 ${filtered.size.coerceAtMost(visibleLimit)} / 符合 ${filtered.size} / 共 ${items.size} 项" +
                     " · 来源最多加载最近 $MAX_INBOX_SOURCES 条、任务最近 $MAX_INBOX_JOBS 条",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -370,7 +386,7 @@ private fun InboxOverviewCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else {
-                filtered.take(MAX_INBOX_VISIBLE).forEach { item ->
+                filtered.take(visibleLimit).forEach { item ->
                     InboxItemRow(
                         item = item,
                         expanded = expandedId == item.id,
@@ -389,6 +405,15 @@ private fun InboxOverviewCard(
                         },
                         onCancelDelete = { confirmDeleteId = null },
                     )
+                }
+                if (filtered.size > visibleLimit) {
+                    Spacer(Modifier.height(4.dp))
+                    OutlinedButton(
+                        onClick = { visibleLimit = InboxPagingPolicy.nextLimit(visibleLimit, filtered.size) },
+                        modifier = Modifier.fillMaxWidth().testTag("inbox_load_more"),
+                    ) {
+                        Text("显示更多（剩余 ${filtered.size - visibleLimit} 项）")
+                    }
                 }
             }
         }
@@ -570,7 +595,6 @@ private fun inboxStatusColor(status: InboxProcessingStatus): Color = when (statu
     InboxProcessingStatus.IGNORED -> MaterialTheme.colorScheme.onSurfaceVariant
 }
 
-private const val MAX_INBOX_VISIBLE: Int = 50
 private const val MAX_INBOX_SOURCES: Int = 200
 private const val MAX_INBOX_JOBS: Int = 500
 
