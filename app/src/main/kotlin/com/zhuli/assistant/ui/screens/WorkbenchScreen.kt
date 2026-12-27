@@ -8,6 +8,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -31,6 +34,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -264,6 +268,7 @@ private fun HealthStatusCard(state: AppUiState) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun InboxOverviewCard(
     state: AppUiState,
@@ -277,6 +282,8 @@ private fun InboxOverviewCard(
     var channelFilter by rememberSaveable { mutableStateOf("ALL") }
     var statusFilter by rememberSaveable { mutableStateOf("ALL") }
     var visibleLimit by rememberSaveable { mutableStateOf(InboxPagingPolicy.PAGE_SIZE) }
+    var batchMode by rememberSaveable { mutableStateOf(false) }
+    var selectedIds by remember { mutableStateOf(setOf<String>()) }
     var expandedId by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmDeleteId by rememberSaveable { mutableStateOf<String?>(null) }
     val context = LocalContext.current
@@ -300,6 +307,8 @@ private fun InboxOverviewCard(
             }
         channelOk && statusOk && queryOk
     }
+    val selectedItems = filtered.filter { it.id in selectedIds }
+    val selectedSourceIds = selectedItems.flatMap { it.evidenceSourceIds }.distinct()
 
     InfoCard(title = "信息箱", modifier = Modifier.testTag("inbox_overview")) {
         state.inboxMessage?.let { message ->
@@ -325,6 +334,7 @@ private fun InboxOverviewCard(
                 onValueChange = {
                     query = it
                     visibleLimit = InboxPagingPolicy.PAGE_SIZE
+                    selectedIds = emptySet()
                 },
                 label = { Text("搜索标题、正文或 canonicalKey") },
                 singleLine = true,
@@ -342,6 +352,7 @@ private fun InboxOverviewCard(
                         onClick = {
                             channelFilter = value
                             visibleLimit = InboxPagingPolicy.PAGE_SIZE
+                            selectedIds = emptySet()
                         },
                         label = {
                             Text(
@@ -364,6 +375,7 @@ private fun InboxOverviewCard(
                         onClick = {
                             statusFilter = value
                             visibleLimit = InboxPagingPolicy.PAGE_SIZE
+                            selectedIds = emptySet()
                         },
                         label = { Text(if (status == null) "全部状态" else inboxStatusLabel(status)) },
                         modifier = Modifier.testTag("inbox_filter_status_$value"),
@@ -379,6 +391,57 @@ private fun InboxOverviewCard(
                 modifier = Modifier.testTag("inbox_count"),
             )
             Spacer(Modifier.height(4.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                TextButton(
+                    onClick = {
+                        batchMode = !batchMode
+                        selectedIds = emptySet()
+                    },
+                    modifier = Modifier.testTag("inbox_batch_toggle"),
+                ) {
+                    Text(if (batchMode) "退出批量" else "批量选择")
+                }
+                if (batchMode) {
+                    Text(
+                        "已选 ${selectedItems.size} 项",
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.testTag("inbox_batch_count"),
+                    )
+                    TextButton(
+                        onClick = { selectedIds = filtered.map { it.id }.toSet() },
+                        enabled = filtered.isNotEmpty(),
+                        modifier = Modifier.testTag("inbox_batch_select_all"),
+                    ) {
+                        Text("全选当前")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            onIgnore(selectedSourceIds)
+                            selectedIds = emptySet()
+                            batchMode = false
+                        },
+                        enabled = selectedSourceIds.isNotEmpty(),
+                        modifier = Modifier.testTag("inbox_batch_ignore"),
+                    ) {
+                        Text("忽略所选")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            onRestore(selectedSourceIds)
+                            selectedIds = emptySet()
+                            batchMode = false
+                        },
+                        enabled = selectedSourceIds.isNotEmpty(),
+                        modifier = Modifier.testTag("inbox_batch_restore"),
+                    ) {
+                        Text("恢复所选")
+                    }
+                }
+            }
+            Spacer(Modifier.height(4.dp))
             if (filtered.isEmpty()) {
                 Text(
                     "没有符合当前搜索/筛选条件的信息。",
@@ -391,6 +454,11 @@ private fun InboxOverviewCard(
                         item = item,
                         expanded = expandedId == item.id,
                         confirmDeleteId = confirmDeleteId,
+                        showSelect = batchMode,
+                        selected = item.id in selectedIds,
+                        onToggleSelect = {
+                            selectedIds = if (item.id in selectedIds) selectedIds - item.id else selectedIds + item.id
+                        },
                         onToggle = {
                             expandedId = if (expandedId == item.id) null else item.id
                             confirmDeleteId = null
@@ -425,6 +493,9 @@ private fun InboxItemRow(
     item: InboxItemView,
     expanded: Boolean,
     confirmDeleteId: String?,
+    showSelect: Boolean,
+    selected: Boolean,
+    onToggleSelect: () -> Unit,
     onToggle: () -> Unit,
     onIgnore: () -> Unit,
     onRestore: () -> Unit,
@@ -438,12 +509,20 @@ private fun InboxItemRow(
         modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
     ) {
         // 只让条目摘要区域可点击，展开的证据与操作不放在 clickable 语义合并容器内。
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .accessibleClickable(onClickLabel = "展开或收起信息箱条目") { onToggle() }
-                .testTag("inbox_item_${item.id}"),
-        ) {
+        Row(verticalAlignment = Alignment.Top) {
+            if (showSelect) {
+                Checkbox(
+                    checked = selected,
+                    onCheckedChange = { onToggleSelect() },
+                    modifier = Modifier.testTag("inbox_item_${item.id}_select"),
+                )
+            }
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .accessibleClickable(onClickLabel = "展开或收起信息箱条目") { onToggle() }
+                    .testTag("inbox_item_${item.id}"),
+            ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     item.title,
@@ -482,6 +561,7 @@ private fun InboxItemRow(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            }
         }
         if (expanded) {
             Spacer(Modifier.height(6.dp))

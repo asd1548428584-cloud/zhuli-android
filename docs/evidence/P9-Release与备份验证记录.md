@@ -28,14 +28,14 @@
 
 | 门禁 | 结果 |
 |---|---|
-| `:app:assembleRelease` | BUILD SUCCESSFUL（R8 后未签名 APK **12,200,407 字节**，SHA-256 `2856A8AC1042A19949C95282558F049B4DEA834F1604B7F8CE2F96C27A38DA52`） |
+| `:app:assembleRelease` | BUILD SUCCESSFUL（R8 后未签名 APK **12,216,791 字节**，SHA-256 `0B2586165C80DE82FE85D4577BE3CDD33D80BAD18A20C80717B35987C023E447`） |
 | `:app:lintVitalRelease` | BUILD SUCCESSFUL |
 | check-16kb / zipalign（未签名 Release APK） | PASS |
-| mapping.txt | **51,218,398 字节**（`app/build/outputs/mapping/release/mapping.txt`，随发布保存） |
-| 冒烟签名（一次性密钥库 + 临时 keystore.properties，均已被忽略、测试后删除） | signed `app-release.apk` **12,208,599 字节** SHA-256 `DF2889C6E9920397EA85B998C1E685E81AD286242414B444D73C14C01F7BC539`，apksigner v2 验证通过；仅为冒烟，**不是发布密钥**；安装 wipe 后 `zhuli_api36` 启动 MainActivity（冷启动 2007ms）、五页签点击后回到对话，进程存活、logcat 无致命异常；删除临时密钥后重建未签名 Release 指纹复现 5B4A…7A44 |
+| mapping.txt | **51,372,014 字节**（`app/build/outputs/mapping/release/mapping.txt`，随发布保存） |
+| 冒烟签名（一次性密钥库 + 临时 keystore.properties，均已被忽略、测试后删除） | signed `app-release.apk` **12,224,983 字节** SHA-256 `410B26E6BA53F28A966296BA6C448571E6DD6F7EE8E1982843D2D6A07F7A8BB4`，apksigner v2 验证通过；仅为冒烟，**不是发布密钥**；安装 wipe 后 `zhuli_api36` 启动 MainActivity（冷启动 1423ms）、五页签点击后回到对话，进程存活、logcat 无致命异常；删除临时密钥后重建未签名 Release 指纹复现 5B4A…7A44 |
 | App instrumented（`zhuli_api36`） | **14 / 14 通过**（MainNavigationTest 1 + NaturalTimeReminderInstrumentedTest 1 + BackupRoundTripInstrumentedTest 1 + InboxProjectionInstrumentedTest 1 + InboxUiInstrumentedTest 1 + ExperienceFlowInstrumentedTest 1 + ProactiveScanInstrumentedTest 1） |
 | 全模块 JVM（最终统一提交全量，含 P2/P3/P4/P5/P6） | **900 / 900 通过** |
-| Debug APK（最终统一提交构建，schema v8） | **49,702,968 字节**，SHA-256 `C96761F51084515D4C859F11AE0F3623FB66BF8C8B6D152099F44B41FBAFCA45` |
+| Debug APK（最终统一提交构建，schema v8） | **49,723,036 字节**，SHA-256 `E124D8B460AA1DECC3DCD67E1B1A4A7FC1A41EE8E6C74866857761A19C68B4D7` |
 
 ## 4. 边界与未覆盖（P9 保持 PARTIAL，不得写成 DONE）
 
