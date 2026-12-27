@@ -41,6 +41,8 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.zhuli.assistant.capability.AiCapabilityProvider
+import com.zhuli.assistant.capability.PersonaCapabilityProvider
+import com.zhuli.assistant.capability.ProactiveCapabilityProvider
 import com.zhuli.assistant.core.data.repository.SettingEntry
 import com.zhuli.assistant.core.model.settings.SettingType
 import com.zhuli.assistant.source.InstalledAppInfo
@@ -313,13 +315,19 @@ private fun GeneralSettingsPage(
     onSettingReset: (String) -> Unit,
     onOpenProvider: () -> Unit,
 ) {
-    val entries = state.settings.filter { it.definition.ownerModuleId != AiCapabilityProvider.MODULE_ID }
+    // 人格/主动提醒改用专用卡片（选择器/时间选择器），不再在通用列表里以原始文本数字展示。
+    val entries = state.settings.filter {
+        it.definition.ownerModuleId != AiCapabilityProvider.MODULE_ID &&
+            it.definition.ownerModuleId != PersonaCapabilityProvider.MODULE_ID &&
+            it.definition.ownerModuleId != ProactiveCapabilityProvider.MODULE_ID
+    }
     LazyColumn(
         modifier = Modifier.fillMaxSize().testTag("settings_page_general"),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item { SettingsMessage(state) }
+        item { ProactiveSettingsCard(state, onSettingChanged) }
         items(entries, key = { it.definition.id }) { entry ->
             SettingCard(entry, onSettingChanged, onSettingReset)
         }

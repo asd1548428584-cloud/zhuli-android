@@ -28,6 +28,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -447,6 +448,8 @@ private fun NotificationWhitelistCard(
     var apps by remember { mutableStateOf<List<InstalledAppInfo>>(emptyList()) }
     var loaded by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
+    // 修复白名单只显示前 30 个且无法看到其余应用：改为分页加载（每次 +30），搜索时从全部应用里筛。
+    var visibleLimit by remember { mutableIntStateOf(NOTIFICATION_LIST_MAX_ROWS) }
 
     LaunchedEffect(Unit) {
         val loadedApps = InstalledAppsProvider.load(context)
@@ -473,17 +476,22 @@ private fun NotificationWhitelistCard(
             } else {
                 OutlinedTextField(
                     value = query,
-                    onValueChange = { query = it },
+                    onValueChange = {
+                        query = it
+                        visibleLimit = NOTIFICATION_LIST_MAX_ROWS
+                    },
                     label = { Text("搜索应用名称 / 包名") },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().testTag("notification_app_search"),
                 )
                 Spacer(Modifier.height(6.dp))
-                val visible = SourceAccessPolicy.filterAndSortApps(apps, query).take(NOTIFICATION_LIST_MAX_ROWS)
+                val matched = SourceAccessPolicy.filterAndSortApps(apps, query)
+                val visible = matched.take(visibleLimit)
                 Text(
-                    "共 ${apps.size} 个应用，显示前 ${visible.size} 个",
+                    "共 ${apps.size} 个应用，符合 ${matched.size} 个，当前显示 ${visible.size} 个",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("notification_app_count"),
                 )
                 Spacer(Modifier.height(4.dp))
                 visible.forEach { app ->
@@ -509,6 +517,15 @@ private fun NotificationWhitelistCard(
                             checked = enabled,
                             onCheckedChange = { onSetNotificationAllowed(app.packageName, app.label, it) },
                         )
+                    }
+                }
+                if (matched.size > visible.size) {
+                    Spacer(Modifier.height(4.dp))
+                    OutlinedButton(
+                        onClick = { visibleLimit += NOTIFICATION_LIST_MAX_ROWS },
+                        modifier = Modifier.fillMaxWidth().testTag("notification_app_load_more"),
+                    ) {
+                        Text("显示更多应用（剩余 ${matched.size - visible.size} 个）")
                     }
                 }
             }

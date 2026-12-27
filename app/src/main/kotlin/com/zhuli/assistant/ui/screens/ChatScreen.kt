@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -64,7 +65,7 @@ fun ChatScreen(
     onApprovePendingWrite: () -> Unit = {},
     onDenyPendingWrite: () -> Unit = {},
 ) {
-    Column(modifier = Modifier.fillMaxSize().testTag("screen_chat")) {
+    Column(modifier = Modifier.fillMaxSize().imePadding().testTag("screen_chat")) {
         if (!chatState.loading && appState.bootBlockedCode == null) {
             ChatStatusHeader(chatState, onNewConversation, onSelectConversation)
         }
