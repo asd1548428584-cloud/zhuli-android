@@ -390,6 +390,23 @@ object BackgroundRuntime {
         }.getOrNull()
     }
 
+    /** P4：每天幂等入队记忆维护（只清理非 ACTIVE / 孤儿事实的残留向量）；由周期 Worker 触发。 */
+    suspend fun ensureMemoryMaintenanceScheduled(handle: AppContainer.Bootstrapped): String? {
+        val jobs = BackgroundJobRepository(handle.database.backgroundJobDao())
+        val now = System.currentTimeMillis()
+        val dayKey = now / 86_400_000L
+        return runCatching {
+            jobs.enqueue(
+                BackgroundJobInput(
+                    jobType = JobType.MEMORY_MAINTENANCE,
+                    notBefore = now,
+                    priority = 9,
+                    dedupeKey = "memory-maintenance:$dayKey",
+                ),
+            )
+        }.getOrNull()
+    }
+
     private const val PROACTIVE_SCAN_BUCKET_MILLIS: Long = 15 * 60_000L
 
     private object RetentionSweepHandler : JobHandler {

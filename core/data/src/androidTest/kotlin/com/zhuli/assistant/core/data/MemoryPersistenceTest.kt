@@ -232,6 +232,51 @@ class MemoryPersistenceTest {
     }
 
     @Test
+    fun memoryMaintenanceRemovesOnlyEmbeddingsOfNonActiveOrMissingFacts() = runBlocking {
+        repo.upsertFact(
+            MemoryFact(
+                id = "maint-active",
+                memoryType = MemoryType.FACT,
+                predicate = "prefers",
+                value = "tea",
+                scope = MemoryScope.GLOBAL,
+                status = MemoryStatus.ACTIVE,
+                confidence = 0.8,
+                basis = com.zhuli.assistant.core.memory.MemoryBasis.USER_EXPLICIT,
+                observedAt = 1_000L,
+                updatedAt = 1_000L,
+            ),
+        )
+        repo.upsertFact(
+            MemoryFact(
+                id = "maint-deleted",
+                memoryType = MemoryType.FACT,
+                predicate = "prefers",
+                value = "old",
+                scope = MemoryScope.GLOBAL,
+                status = MemoryStatus.DELETED,
+                confidence = 0.8,
+                basis = com.zhuli.assistant.core.memory.MemoryBasis.USER_EXPLICIT,
+                observedAt = 1_000L,
+                updatedAt = 1_000L,
+            ),
+        )
+        repo.putEmbedding("maint-active", "space-maint", floatArrayOf(0.1f, 0.2f))
+        repo.putEmbedding("maint-deleted", "space-maint", floatArrayOf(0.3f, 0.4f))
+        repo.putEmbedding("maint-orphan", "space-maint", floatArrayOf(0.5f, 0.6f))
+
+        assertThat(repo.staleEmbeddingCount()).isEqualTo(2)
+        assertThat(repo.purgeStaleEmbeddings()).isEqualTo(2)
+        assertThat(repo.getEmbeddingsFor("maint-active")).hasSize(1)
+        assertThat(repo.getEmbeddingsFor("maint-deleted")).isEmpty()
+        assertThat(repo.getEmbeddingsFor("maint-orphan")).isEmpty()
+        assertThat(repo.staleEmbeddingCount()).isEqualTo(0)
+        assertThat(repo.purgeStaleEmbeddings()).isEqualTo(0)
+        // 维护只清向量，墓碑事实本身保留。
+        assertThat(repo.getFact("maint-deleted")).isNotNull()
+    }
+
+    @Test
     fun entitiesAndRelationsRoundTrip() = runBlocking {
         repo.upsertEntity(
             MemoryEntity(

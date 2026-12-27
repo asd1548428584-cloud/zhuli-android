@@ -304,6 +304,12 @@ class MemoryRepository(
         embeddingDao.deleteForMemory(memoryId)
     }
 
+    /** P4 维护：统计非 ACTIVE / 孤儿事实的残留向量。 */
+    suspend fun staleEmbeddingCount(): Int = embeddingDao.countEmbeddingsForNonActiveFacts()
+
+    /** P4 维护：删除非 ACTIVE / 孤儿事实的残留向量，返回删除条数。 */
+    suspend fun purgeStaleEmbeddings(): Int = embeddingDao.deleteEmbeddingsForNonActiveFacts()
+
     data class Embedding(
         val memoryId: String,
         val space: String,

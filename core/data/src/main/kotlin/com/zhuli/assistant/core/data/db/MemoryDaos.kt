@@ -189,4 +189,18 @@ interface MemoryEmbeddingDao {
 
     @Query("SELECT DISTINCT space FROM memory_embedding ORDER BY space ASC")
     suspend fun distinctSpaces(): List<String>
+
+    /** P4 维护：非 ACTIVE 事实或已不存在事实的残留向量数量（只读统计，不返回向量内容）。 */
+    @Query(
+        "SELECT COUNT(*) FROM memory_embedding " +
+            "WHERE memoryId NOT IN (SELECT id FROM memory_fact WHERE status = 'ACTIVE')",
+    )
+    suspend fun countEmbeddingsForNonActiveFacts(): Int
+
+    /** P4 维护：只清理非 ACTIVE / 无对应事实的向量；墓碑、证据、修订与 ACTIVE 向量不动。 */
+    @Query(
+        "DELETE FROM memory_embedding " +
+            "WHERE memoryId NOT IN (SELECT id FROM memory_fact WHERE status = 'ACTIVE')",
+    )
+    suspend fun deleteEmbeddingsForNonActiveFacts(): Int
 }
